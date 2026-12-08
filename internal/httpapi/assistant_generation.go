@@ -88,6 +88,9 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
+	if !bindAssistantChatGPTPlan(c, h.chatGPTPlan, &stored, req.ExecutionTarget, cliEngine, &req.Model) {
+		return
+	}
 	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
 	runnerLogin := loginRunner.ID != ""
 	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
@@ -618,6 +621,9 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 	// for the requested CLI. The current reply must keep running on refusal.
 	if refusal := assistantEngineSwitchRefusal(cliEngine, model); refusal != "" {
 		c.JSON(409, gin.H{"error": refusal})
+		return
+	}
+	if !bindAssistantChatGPTPlan(c, h.chatGPTPlan, &stored, &target, cliEngine, &model) {
 		return
 	}
 	loginRunner := h.assistantLoginRunner(stored.ID, &target, cliEngine)

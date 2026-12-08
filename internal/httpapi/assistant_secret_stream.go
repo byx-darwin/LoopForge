@@ -121,7 +121,7 @@ func (r *gitSecretRegistry) streamSecrets(user domain.User) []string {
 	secrets := append([]string(nil), r.sorted...)
 	r.mu.Unlock()
 	claudeSecret, _ := domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
-	for _, secret := range []string{user.CodeBuddyAPIKey, user.CodexAPIKey, claudeSecret, user.GitToken} {
+	for _, secret := range []string{user.CodeBuddyAPIKey, user.CodexAPIKey, user.CodexPlanAccessToken, claudeSecret, user.GitToken} {
 		if secret = strings.TrimSpace(secret); secret != "" {
 			secrets = append(secrets, secret)
 		}

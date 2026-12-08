@@ -67,6 +67,13 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		environment:        in.Compiled.codexMCPHeaderEnv,
 		credentialEnvKeys:  slices.Sorted(maps.Keys(in.Compiled.codexMCPHeaderEnv)),
 	}
+	if in.Options.CodexPlanAccessToken != "" {
+		if in.Driver != "docker" {
+			return CommandSpec{}, fmt.Errorf("LOOP 使用 ChatGPT 订阅时需要 Docker 沙箱")
+		}
+		command.codexPlanAccessToken = in.Options.CodexPlanAccessToken
+		return prepareCodexSOP(command, in.Options.ResumeSessionID)
+	}
 	if in.Driver == "seatbelt" && in.SOP {
 		return prepareCodexSOP(command, in.Options.ResumeSessionID)
 	}

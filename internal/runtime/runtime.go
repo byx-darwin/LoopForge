@@ -85,9 +85,10 @@ type RunCredentials struct {
 }
 
 type ProviderCredential struct {
-	APIKey   string
-	BaseURL  string
-	Protocol string
+	CodexPlanAccessToken string `json:"-"`
+	APIKey               string
+	BaseURL              string
+	Protocol             string
 	// Models is the user's saved model catalog, including the metadata used
 	// to resolve Cursor model families and Codex context window overrides.
 	Models []domain.CLIModel
@@ -103,6 +104,7 @@ type InvocationOptions struct {
 	Repositories          []domain.RepositoryContext
 	RunnerLogin           bool
 	CodexContextWindow    int64
+	CodexPlanAccessToken  string `json:"-"`
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -150,7 +152,8 @@ type CommandSpec struct {
 	// The protocol observer opens and owns the pipe on the executing machine.
 	codeBuddySOPInput []byte
 	// codexSOP describes the noninteractive app-server turn for Seatbelt.
-	codexSOP *codexSOP
+	codexSOP             *codexSOP
+	codexPlanAccessToken string
 	// observeOutput receives raw bytes before process telemetry splits lines.
 	observeOutput func(stream string, data []byte)
 	// privateBinds are host directories bwrap binds into this one process

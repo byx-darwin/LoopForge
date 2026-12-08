@@ -867,6 +867,7 @@ function credentialGroupHTML(group,user){
     <div class="credential-group-body">
       <div class="credential-rows">${kinds.map(kind=>credentialRowHTML(kind,user)).join('')}${git?'<div data-credential-git-rows></div>':''}</div>
       ${credentialAddMenu(group,user)}
+      ${git?'':'<div class="credential-rows" data-chatgpt-plan hidden></div>'}
       ${git?'':`<a class="credential-row-main credential-subscription" href="#/runners" aria-labelledby="credentialSubscriptionTitle credentialSubscriptionAction" aria-describedby="credentialSubscriptionHelp">
         ${credentialLogo({icon:'monitor'})}
         <span class="credential-row-who">
@@ -1100,6 +1101,60 @@ function renderCredentialPanel(){
   hydrateCredentialIcons(panel);
   void loadCredentialGitRows(panel,user);
   void loadCredentialDefaults(panel);
+  void loadChatGPTPlan(panel);
+}
+async function loadChatGPTPlan(panel){
+  const row=panel.querySelector('[data-chatgpt-plan]');
+  if(!row)return;
+  try{
+    const result=await api('/api/chatgpt-plan',{silent:true});
+    if(!row.isConnected||!result.enabled)return;
+    credentialUI().chatGPTPlan=result;
+    const {mode,connected,email}=result.status;
+    const plan=mode==='chatgpt_plan';
+    const label=lfT('Codex · ChatGPT 订阅','Codex · ChatGPT plan');
+    const detail=connected?(email||lfT('已连接 ChatGPT','ChatGPT connected')):plan?lfT('请重新连接','Reconnect ChatGPT'):lfT('在 Docker 平台使用你的 ChatGPT 订阅额度','Use your ChatGPT plan on the Docker platform');
+    const action=(name,text)=>`<button type="button" class="credential-btn secondary credential-ink" data-chatgpt-plan-action="${name}">${escapeHTML(text)}</button>`;
+    row.innerHTML=`<div class="credential-row"><div class="credential-row-main">
+      ${credentialLogo(credentialKind('codexApiKey'))}
+      <span class="credential-row-who"><b>${escapeHTML(label)}</b><small>${escapeHTML(detail)}</small></span>
+      <span class="credential-row-end">
+        ${connected?(plan?'<span class="credential-pill is-ok">已启用</span>':'')+action(plan?'api_key':'chatgpt_plan',plan?lfT('切换到 API Key','Use API key'):lfT('使用订阅','Use plan'))+action('disconnect',lfT('断开','Disconnect')):action('start','Continue with ChatGPT')}
+        ${plan&&!connected?action('api_key',lfT('切换到 API Key','Use API key')):''}
+      </span></div></div>`;
+    row.hidden=false;
+    hydrateCredentialIcons(row);
+    const defaults=panel.querySelector('[data-credential-defaults]');
+    if(plan&&connected&&!defaults){
+      panel.querySelector('.credential-list')?.insertAdjacentHTML('beforeend',`<section class="credential-group credential-defaults" aria-labelledby="credentialDefaultsTitle" data-credential-defaults>${credentialDefaultsHeader()}<p class="credential-default-status" role="status">正在读取执行器…</p></section>`);
+      void loadCredentialDefaults(panel);
+    }
+  }catch{}
+}
+async function runChatGPTPlanAction(button){
+  if(button.disabled)return;
+  const action=button.dataset.chatgptPlanAction;
+  button.disabled=true;
+  try{
+    if(action==='start'){
+      const result=await api('/api/chatgpt-plan/start',{method:'POST',body:'{}'});
+      const target=new URL(result.authorizeUrl);
+      if(target.origin!=='https://auth.openai.com'||target.pathname!=='/api/accounts/authorize')throw new Error('授权地址无效');
+      window.location.assign(target.href);
+      return;
+    }
+    if(action==='disconnect'){
+      await api('/api/chatgpt-plan',{method:'DELETE'});
+    }else{
+      await api('/api/chatgpt-plan/mode',{method:'PUT',body:JSON.stringify({mode:action})});
+    }
+    notifyCredentialsChanged();
+    renderCredentialPanel();
+  }catch(error){
+    toast(error.message,'err');
+  }finally{
+    button.disabled=false;
+  }
 }
 function renderCredentialGitGroup(panel=$('#credentialPanel'),user=credentialUser()){
   const group=panel?.querySelector('[data-credential-group="platform"]');
@@ -1348,6 +1403,8 @@ function activateCredentialRow(row){
 function bindCredentialPanel(panel){
   panel.onclick=event=>{
     const target=event.target;
+    const planAction=target.closest('[data-chatgpt-plan-action]');
+    if(planAction){void runChatGPTPlanAction(planAction);return}
     if(target.closest('[data-credential-check-workflow]'))return switchView('sops');
     const git=target.closest('[data-credential-git-kind]');
     if(git)return git.dataset.credentialGitKind==='ssh'?openGitSSHKeys('',{id:git.dataset.credentialGitId}):openGitHTTPCredentials({id:git.dataset.credentialGitId});

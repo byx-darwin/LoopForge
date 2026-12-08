@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentflow/internal/chatgptplan"
 	"agentflow/internal/config"
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/engine"
@@ -171,6 +172,13 @@ func main() {
 	sandboxes := runtime.NewManagerWithLimit(root, *workerConcurrency)
 	sandboxes.ConfigureDockerImageCache(database.Net + "\x00" + database.Addr + "\x00" + database.DBName)
 	e := engine.New(s, sandboxes)
+	if callback := strings.TrimSpace(os.Getenv("AGENTFLOW_CHATGPT_PLAN_CALLBACK_URL")); callback != "" {
+		service, planErr := chatgptplan.New(filepath.Join(filepath.Dir(root), "chatgpt-plan"), callback, keyring)
+		if planErr != nil {
+			log.Fatalf("ChatGPT plan setup: %v", planErr)
+		}
+		e.ChatGPTPlan = service
+	}
 	host, _ := os.Hostname()
 	instanceID := strings.TrimSpace(os.Getenv("AGENTFLOW_INSTANCE_ID"))
 	if instanceID == "" {

@@ -20,6 +20,7 @@ import (
 	apidocs "agentflow/docs/api"
 	"agentflow/internal/application"
 	"agentflow/internal/auth"
+	"agentflow/internal/chatgptplan"
 	"agentflow/internal/config"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -41,6 +42,7 @@ import (
 // deps 聚合所有领域 handler 共享的基础依赖与跨领域行为。
 type deps struct {
 	repo          *repo.Store
+	chatGPTPlan   *chatgptplan.Service
 	engine        *engine.Engine
 	sync          *tracker.Service
 	schedule      *schedule.Service
@@ -74,6 +76,7 @@ func (d deps) getAuthClient() *auth.Client {
 type Server struct {
 	*deps
 	auth            *authHandlers // auth.go
+	chatGPTPlan     *chatGPTPlanHandlers
 	github          *githubHandlers
 	users           *usersHandlers // users.go
 	sshHostTrust    *sshHostTrustHandlers
@@ -144,6 +147,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	} else {
 		d.configureSync(s.SyncConfig())
 	}
+	if e != nil {
+		d.chatGPTPlan = e.ChatGPTPlan
+	}
 	tasks := &tasksHandlers{deps: d}
 	stream := &streamHandlers{deps: d, clarifyCancels: map[string]context.CancelFunc{}, clarifyRepoLock: map[string]*stdsync.Mutex{}}
 	stream.jobs = newClarifyHub(stream)
@@ -168,6 +174,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		deps:            d,
 		notifications:   &notificationHandlers{deps: d, service: notifications},
 		auth:            &authHandlers{deps: d},
+		chatGPTPlan:     &chatGPTPlanHandlers{deps: d, service: d.chatGPTPlan},
 		github:          newGitHubHandlers(d),
 		users:           &usersHandlers{deps: d},
 		sshHostTrust:    &sshHostTrustHandlers{deps: d, hosts: s.SSHHostTrustRepo, runnerControls: runnerControls},
@@ -334,6 +341,11 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/users/:id/git-http-credentials/:credID", api.users.gitHTTPCredentials)
 	g.POST("/api/users/:id/git-http-credentials/:credID/verify", api.users.verifyGitHTTPCredential)
 	g.POST("/api/users/:id/cli-models/probe", api.users.probeCLIModels)
+	g.GET("/api/chatgpt-plan", api.chatGPTPlan.status)
+	g.POST("/api/chatgpt-plan/start", api.chatGPTPlan.start)
+	g.PUT("/api/chatgpt-plan/mode", api.chatGPTPlan.selectMode)
+	g.DELETE("/api/chatgpt-plan", api.chatGPTPlan.disconnect)
+	g.GET(chatgptplan.CallbackPath, api.chatGPTPlan.callback)
 	g.Any("/api/users/:id", func(c *gin.Context) {
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	})

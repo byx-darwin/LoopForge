@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"agentflow/internal/chatgptplan"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/runtime"
@@ -258,6 +259,22 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		catalog.RunnerDisabled = boundRunner != nil && !boundRunner.SupportsProvider(engine)
 		catalog.Personal = key != ""
 		catalogs[id] = catalog
+		if engine == assistantEngineCodex && h.chatGPTPlan != nil && boundRunner == nil && h.repo.ResolveRunnerDefaults(user.ID, projectID).Runner.ID == "" {
+			status, err := h.chatGPTPlan.Status(user.ID)
+			if err == nil && status.Mode == chatgptplan.ModePlan {
+				catalog.Source, catalog.Personal = "chatgpt_plan", status.Connected
+				catalog.Models = []executorModelInfo{}
+				if status.Connected {
+					if planModels, modelsErr := h.chatGPTPlan.Models(c.Request.Context(), user.ID); modelsErr == nil {
+						for _, model := range planModels {
+							catalog.Models = append(catalog.Models, executorModelInfo{ID: model.ID, Name: firstNonEmpty(model.Name, model.ID), Family: assistantModelFamily(model.ID, engine)})
+						}
+					}
+				}
+				catalogs[id] = catalog
+				continue
+			}
+		}
 		models := assistantDiscoveredModelsFor(c.Request.Context(), user, engine).models
 		if len(models) == 0 {
 			if engine != assistantEngineCodeBuddy && !assistantUsesBuiltinModels(user, engine) {

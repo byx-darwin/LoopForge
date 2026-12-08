@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/chatgptplan"
 	"agentflow/internal/domain"
 	"agentflow/internal/knowledge"
 	"agentflow/internal/preview"
@@ -18,6 +19,7 @@ import (
 )
 
 type Engine struct {
+	ChatGPTPlan        *chatgptplan.Service
 	repo               *repo.Store
 	sandboxes          *runtime.Manager
 	runner             *runtime.ExecutorRunner

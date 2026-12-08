@@ -14,6 +14,7 @@ import (
 // codex exec's implicit "never" policy auto-approves MCP prompts. Use the
 // app-server so this client can explicitly decline approvals on each turn.
 type codexSOP struct {
+	docker                   bool
 	prompt, resume, cwd      string
 	profile                  string
 	thread                   map[string]any
@@ -145,6 +146,9 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 	// the process cwd and handle --trust explicitly before starting the turn.
 	if sop.resume != "" {
 		thread["cwd"] = cwd
+		if sop.docker {
+			thread["cwd"] = "/workspace"
+		}
 	}
 	if len(sop.additionalDirs) != 0 {
 		roots := []string{cwd}
@@ -202,7 +206,7 @@ func newCodexSOPClient(cmd *exec.Cmd, sop *codexSOP) (*codexSOPClient, error) {
 	err = client.send(map[string]any{
 		"id": 1, "method": "initialize",
 		"params": map[string]any{
-			"clientInfo":   map[string]string{"name": "loopforge", "version": "1"},
+			"clientInfo":   map[string]string{"name": "LoopForge", "title": "LoopForge", "version": "0.4.5"},
 			"capabilities": map[string]bool{"experimentalApi": true},
 		},
 	})
