@@ -255,6 +255,7 @@ function workflowReadinessDetails(workflow,check){
   const credentialLabel=ex=>({
     personal:lfT('个人凭据','Personal credentials'),
     platform_shared:lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key'),
+    chatgpt_plan:lfT('ChatGPT 订阅','ChatGPT plan'),
     runner_login:lfT('Runner 本机登录','Runner account sign-in')
   })[ex?.credentialSource]||'';
   const settingsButton=(key,label)=>`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(key)}">${escapeHTML(label)}</button>`;

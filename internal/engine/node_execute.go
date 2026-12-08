@@ -1215,6 +1215,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 				return result, dispatchErr
 			}
+			if ex.Kind == "codex" {
+				var planErr error
+				ex, options, planErr = e.bindLoopChatGPTPlan(ctx, current.ExecutionContext.ResponsibleUserID, ex, options)
+				if planErr != nil {
+					return "", planErr
+				}
+			}
 			repositories := current.RepositoryContexts()
 			boundAssets, skipped, bindErr := runtime.PrepareMCPServers(assets, runtime.MCPTarget{
 				GitHTTPCredentials:  gitCredentials.GitHTTPCredentials,

@@ -1,12 +1,18 @@
 package engine
 
 import (
+	"context"
 	"errors"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"agentflow/internal/chatgptplan"
+	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 )
 
 func TestGenericSOPCopyUsesPersonalDefaultForUnpinnedRoles(t *testing.T) {
@@ -572,4 +578,90 @@ func TestExecutorCredentialsFollowTheCloudPool(t *testing.T) {
 	}
 	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "pool", Projects: []string{"*"}, Required: true})
 	check("pool empty", "pool-served", none)
+}
+
+func TestSOPChatGPTPlanUsesResponsibleUserAndValidatesModels(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	for _, u := range []domain.User{
+		{ID: 10, LoginName: "responsible"},
+		{ID: 20, LoginName: "other-user", CodexAPIKey: "other-api-key"},
+	} {
+		if err := st.PutUser(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys, err := credcrypt.Parse("test:" + strings.Repeat("A", 43) + "=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planSvc, err := chatgptplan.New(t.TempDir(), "http://127.0.0.1:8090"+chatgptplan.CallbackPath, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planSvc.ConfigureTestOverrides(
+		func(_ context.Context, _ url.Values) (string, string, string, string, int, error) {
+			return "resp-plan-token", "resp-refresh", "id-10", "openid profile email offline_access chatgpt.tokens.use.direct", 3600, nil
+		},
+		func(_, _, _ string) (string, string, error) {
+			return "sub-10", "resp@example.org", nil
+		},
+		func(_ context.Context, accessToken string) ([]domain.CLIModel, error) {
+			if accessToken != "resp-plan-token" {
+				return nil, chatgptplan.ErrReconnect
+			}
+			return []domain.CLIModel{{ID: "gpt-5.4", Name: "GPT-5.4"}, {ID: "gpt-5.4-mini", Name: "GPT-5.4 Mini"}}, nil
+		},
+	)
+	authURL, err := planSvc.Begin(t.Context(), 10, "sess-10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, _ := url.Parse(authURL)
+	if err := planSvc.Connect(t.Context(), 10, "sess-10", url.Values{
+		"state": {parsed.Query().Get("state")}, "client_id": {"oaiapp_sop_test"}, "code": {"auth-code"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := &Engine{repo: st, ChatGPTPlan: planSvc}
+	// Responsible user 10 has ChatGPT plan enabled on Docker (no runner)
+	access10 := e.sopExecutorAccess(domain.TelemetryContext{ResponsibleUserID: 10})
+	if !access10.planSelected || !access10.planConnected || !access10.configured("codex") || access10.credentialSource("codex") != "chatgpt_plan" {
+		t.Fatalf("expected responsible user 10 to use chatgpt_plan, got planSelected=%v configured=%v source=%q",
+			access10.planSelected, access10.configured("codex"), access10.credentialSource("codex"))
+	}
+	// User 20 is isolated and does not inherit user 10's ChatGPT plan
+	access20 := e.sopExecutorAccess(domain.TelemetryContext{ResponsibleUserID: 20})
+	if access20.planSelected || access20.credentialSource("codex") != "personal" {
+		t.Fatalf("user 20 must not inherit user 10's plan: planSelected=%v source=%q", access20.planSelected, access20.credentialSource("codex"))
+	}
+
+	// Model validation & default model resolution for LOOP node
+	exDefault, optsDefault, err := e.bindLoopChatGPTPlan(t.Context(), 10, domain.ExecutorDefinition{Kind: "codex", Model: "default"}, runtime.InvocationOptions{CodexContextWindow: 200000})
+	if err != nil || exDefault.Model != "gpt-5.4" || optsDefault.CodexPlanAccessToken != "resp-plan-token" || optsDefault.CodexContextWindow != 0 {
+		t.Fatalf("default model binding failed: ex=%+v opts=%+v err=%v", exDefault, optsDefault, err)
+	}
+	if _, _, err := e.bindLoopChatGPTPlan(t.Context(), 10, domain.ExecutorDefinition{Kind: "codex", Model: "gpt-4-unavailable"}, runtime.InvocationOptions{}); err == nil || !strings.Contains(err.Error(), "未开放所选 Codex 模型") {
+		t.Fatalf("expected unavailable model rejection, got %v", err)
+	}
+
+	// Disconnect keeps mode=chatgpt_plan and blocks fallback to personal API Key
+	if _, err := st.UpdateUserCredentials(10, repo.UserCredentialUpdate{CodexAPIKey: "backup-api-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := planSvc.Disconnect(t.Context(), 10); err != nil {
+		t.Fatal(err)
+	}
+	accessDisconnected := e.sopExecutorAccess(domain.TelemetryContext{ResponsibleUserID: 10})
+	if accessDisconnected.configured("codex") || !accessDisconnected.planSelected {
+		t.Fatalf("disconnected chatgpt_plan must not silently fall back to API Key: configured=%v planSelected=%v",
+			accessDisconnected.configured("codex"), accessDisconnected.planSelected)
+	}
+	if _, _, err := e.bindLoopChatGPTPlan(t.Context(), 10, domain.ExecutorDefinition{Kind: "codex"}, runtime.InvocationOptions{}); !errors.Is(err, chatgptplan.ErrReconnect) {
+		t.Fatalf("expected ErrReconnect when disconnected in ModePlan, got %v", err)
+	}
 }

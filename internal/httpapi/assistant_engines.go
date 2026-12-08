@@ -114,6 +114,9 @@ func assistantEngineLabel(engine string) string {
 func assistantEngineCredential(user domain.User, engine string) (apiKey, baseURL string) {
 	switch engine {
 	case assistantEngineCodex:
+		if user.CodexPlanAccessToken != "" {
+			return user.CodexPlanAccessToken, ""
+		}
 		return strings.TrimSpace(user.CodexAPIKey), strings.TrimSpace(user.CodexBaseURL)
 	case assistantEngineClaude:
 		return strings.TrimSpace(user.ClaudeCodeAPIKey), strings.TrimSpace(user.ClaudeCodeBaseURL)

@@ -59,7 +59,11 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 		return assistantCLIInvocation{}, err
 	}
 	server := &codexAppServer{input: input, opts: o, resume: thread, pending: map[string]string{}, started: map[string]bool{}}
-	server.request("initialize", map[string]any{"clientInfo": map[string]string{"name": "agentflow", "title": "AgentFlow", "version": "1"}})
+	name, title, version := "agentflow", "AgentFlow", "1"
+	if o.User.CodexPlanAccessToken != "" {
+		name, title, version = "LoopForge", "LoopForge", "0.4.5"
+	}
+	server.request("initialize", map[string]any{"clientInfo": map[string]string{"name": name, "title": title, "version": version}})
 	return assistantCLIInvocation{
 		command:     runtime.CommandSpec{Argv: argv, Provider: "codex", CredentialBindings: []runtime.CredentialBinding{runtime.BindCodex}, Stdin: stdin},
 		credentials: runtime.RunCredentials{Codex: o.User},

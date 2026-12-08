@@ -64,7 +64,11 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	}
 	var buf bytes.Buffer
 	var mu sync.Mutex
-	redact := projectCredentialRedactor(command.projectCredentialEnv)
+	redactedEnv := mergeEnvironmentMaps(command.projectCredentialEnv)
+	if key := command.environment[codexPlanKey]; key != "" {
+		redactedEnv[codexPlanKey] = key
+	}
+	redact := projectCredentialRedactor(redactedEnv)
 	stdout := &processWriter{output: &buf, mu: &mu, sink: sink, name: "process.stdout", level: "info", observe: command.observeOutput, redact: redact}
 	if bridge != nil {
 		stdout.filter = bridge.filter

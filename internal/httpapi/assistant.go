@@ -193,6 +193,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
+	if !bindAssistantChatGPTPlan(c, h.chatGPTPlan, &stored, req.ExecutionTarget, cliEngine, &req.Model) {
+		return
+	}
 	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
 	runnerLogin := loginRunner.ID != ""
 	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
@@ -1778,7 +1781,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 		inv, err = prepareAssistantClaudeInvocation(engineOpts)
 	case assistantEngineCodex:
 		if !req.RunnerLogin {
-			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
+			engineOpts.User = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels, CodexPlanAccessToken: user.CodexPlanAccessToken}
 		}
 		inv, err = prepareAssistantCodexInvocation(engineOpts)
 	default:

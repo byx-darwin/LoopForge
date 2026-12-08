@@ -467,7 +467,7 @@ var (
 
 func sanitizeAssistantDiagnostic(text string, user domain.User, limit int) string {
 	claudeSecret, _ := domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
-	secrets := []string{user.CodeBuddyAPIKey, user.CodexAPIKey, claudeSecret, user.GitToken, user.GongfengRefreshToken}
+	secrets := []string{user.CodeBuddyAPIKey, user.CodexAPIKey, user.CodexPlanAccessToken, claudeSecret, user.GitToken, user.GongfengRefreshToken}
 	for _, credential := range user.AgentCLICredentials {
 		secrets = append(secrets, credential.APIKey)
 	}

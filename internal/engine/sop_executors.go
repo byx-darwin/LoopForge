@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"agentflow/internal/chatgptplan"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -21,15 +22,22 @@ type SOPExecutorRequirement struct {
 var errSOPExecutorUnconfigured = errors.New("请在个人配置中添加当前执行环境可用的执行器，再重试此节点")
 
 type sopExecutorAccess struct {
-	user            domain.User
-	runner          domain.Runner
-	usesRunner      bool
-	execution       domain.TelemetryContext
-	sharedCodeBuddy bool
+	user                        domain.User
+	runner                      domain.Runner
+	usesRunner                  bool
+	execution                   domain.TelemetryContext
+	sharedCodeBuddy             bool
+	planSelected, planConnected bool
 }
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
-	return newSOPExecutorAccess(e.repo, ec)
+	access := newSOPExecutorAccess(e.repo, ec)
+	if e.ChatGPTPlan != nil && !access.usesRunner {
+		status, err := e.ChatGPTPlan.Status(ec.ResponsibleUserID)
+		access.planSelected = err == nil && status.Mode == chatgptplan.ModePlan
+		access.planConnected = access.planSelected && status.Connected
+	}
+	return access
 }
 
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
@@ -65,7 +73,7 @@ func RunnerExecutorAccess(s *repo.Store, userID int64, projectID, runnerID strin
 func (e *Engine) ExecutorCredentials(userID int64, projectID string) func(kind string) bool {
 	ec := domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID}
 	ec.ExecutionRunnerID = e.repo.ResolveRunnerDefaults(userID, projectID).Runner.ID
-	access := newSOPExecutorAccess(e.repo, ec)
+	access := e.sopExecutorAccess(ec)
 	if ec.ExecutionRunnerID != "" {
 		return access.hasCredential
 	}
@@ -131,6 +139,12 @@ func (a sopExecutorAccess) credentialSource(kind string) string {
 	if a.runner.SupportsProvider(kind) && a.runnerLogin(kind) {
 		return "runner_login"
 	}
+	if kind == "codex" && a.planSelected && !a.usesRunner {
+		if a.planConnected {
+			return "chatgpt_plan"
+		}
+		return ""
+	}
 	if a.user.HasExecutorCredential(kind) {
 		return "personal"
 	}
@@ -140,14 +154,18 @@ func (a sopExecutorAccess) credentialSource(kind string) string {
 	return ""
 }
 
+func (a sopExecutorAccess) personalDefault(kind string) bool {
+	return a.user.HasExecutorCredential(kind) || (kind == "codex" && a.planConnected && !a.usesRunner)
+}
+
 func (a sopExecutorAccess) defaults() domain.AssistantDefaults {
 	preferred := a.user.AssistantDefaults
-	if ex, ok := repo.BuiltInExecutorForKind(preferred.Executor); ok && a.user.HasExecutorCredential(ex.Kind) && a.configured(ex.Kind) {
+	if ex, ok := repo.BuiltInExecutorForKind(preferred.Executor); ok && a.personalDefault(ex.Kind) && a.configured(ex.Kind) {
 		return a.defaultsFor(ex, preferred.Model, preferred.Effort)
 	}
 	executors := repo.BuiltInExecutors()
 	for _, ex := range executors {
-		if a.user.HasExecutorCredential(ex.Kind) && a.configured(ex.Kind) {
+		if a.personalDefault(ex.Kind) && a.configured(ex.Kind) {
 			return a.defaultsFor(ex, "", "")
 		}
 	}

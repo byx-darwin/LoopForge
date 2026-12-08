@@ -146,6 +146,21 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = BindMCPCallArgv(sandbox, bound.Argv)
 		case BindCodex:
+			subscription := bound.codexPlanAccessToken
+			if subscription == "" {
+				subscription = credentials.Codex.CodexPlanAccessToken
+			}
+			if subscription != "" {
+				bound.environment[codexPlanKey] = subscription
+				bound.environment["CODEX_API_KEY"] = ""
+				bound.credentialEnvKeys = append(bound.credentialEnvKeys, codexPlanKey)
+				argv, err := codexPlanProviderArgv(bound.Argv)
+				if err != nil {
+					return CommandSpec{}, err
+				}
+				bound.Argv = argv
+				break
+			}
 			bound.environment["CODEX_API_KEY"] = strings.TrimSpace(credentials.Codex.APIKey)
 			if bound.environment["CODEX_API_KEY"] == "" {
 				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Codex API Key，请在个人配置中配置")
@@ -247,6 +262,29 @@ func CodexUserProviderArgv(argv []string, baseURL string) ([]string, error) {
 	out = append(out, argv[:len(argv)-1]...)
 	out = append(out, config...)
 	return append(out, argv[len(argv)-1]), nil
+}
+
+const codexPlanKey = "LOOPFORGE_CHATGPT_ACCESS_TOKEN"
+
+func codexPlanProviderArgv(argv []string) ([]string, error) {
+	if len(argv) < 3 || argv[1] != "app-server" {
+		return nil, fmt.Errorf("ChatGPT 订阅要求 Codex app-server")
+	}
+	config := []string{
+		"-c", `model_provider="openai_chatgpt_plan"`,
+		"-c", `model_providers.openai_chatgpt_plan.name="ChatGPT plan"`,
+		"-c", `model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"`,
+		"-c", `model_providers.openai_chatgpt_plan.env_key="LOOPFORGE_CHATGPT_ACCESS_TOKEN"`,
+		"-c", `model_providers.openai_chatgpt_plan.wire_api="responses"`,
+		"-c", `model_providers.openai_chatgpt_plan.requires_openai_auth=false`,
+		"-c", `model_providers.openai_chatgpt_plan.supports_websockets=false`,
+		"-c", `shell_environment_policy.inherit="core"`,
+		"-c", `shell_environment_policy.exclude=["LOOPFORGE_CHATGPT_ACCESS_TOKEN"]`,
+		"-c", `web_search="disabled"`,
+	}
+	result := append([]string{}, argv[:len(argv)-1]...)
+	result = append(result, config...)
+	return append(result, argv[len(argv)-1]), nil
 }
 
 // PrivateHomeName is the directory under .agentflow/private-home that a

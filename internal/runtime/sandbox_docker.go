@@ -209,7 +209,7 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		}
 	}
 	args := []string{"exec"}
-	if command.Stdin != nil || isManagedClaude(command) {
+	if command.Stdin != nil || isManagedClaude(command) || command.codexSOP != nil {
 		args = append(args, "-i")
 	}
 	secretEnv := mergeEnvironmentMaps(command.projectCredentialEnv)
@@ -256,6 +256,10 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		cmd.Env = appendEnvironment(os.Environ(), secretEnv)
 	}
 	cmd.Stdin = command.Stdin
+	if command.codexSOP != nil {
+		cmd.Dir = s.workspace
+		command.codexSOP.docker = true
+	}
 	return runCommand(cmd, sink, command)
 }
 

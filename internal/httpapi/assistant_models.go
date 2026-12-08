@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/chatgptplan"
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
 
@@ -256,6 +257,29 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				user, _ = h.repo.User(current.ID)
 			}
 		}
+		if h.chatGPTPlan != nil && engine == assistantEngineCodex && user.ID > 0 {
+			status, err := h.chatGPTPlan.Status(user.ID)
+			if err != nil {
+				chatGPTPlanError(c, err)
+				return
+			}
+			if status.Mode == chatgptplan.ModePlan {
+				planModels, err := h.chatGPTPlan.Models(c.Request.Context(), user.ID)
+				if err != nil {
+					chatGPTPlanError(c, err)
+					return
+				}
+				result := assistantModelCatalog{Models: make([]assistantModel, 0, len(planModels))}
+				for _, model := range planModels {
+					result.Models = append(result.Models, assistantModel{ID: model.ID, Name: firstNonEmpty(model.Name, model.ID), Engine: engine})
+				}
+				if len(result.Models) != 0 {
+					result.Default = result.Models[0].ID
+				}
+				c.JSON(200, result)
+				return
+			}
+		}
 		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
 		key, baseURL := assistantEngineCredential(user, engine)
 		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
@@ -311,6 +335,16 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		if h.chatGPTPlan != nil {
+			if status, err := h.chatGPTPlan.Status(user.ID); err == nil && status.Mode == chatgptplan.ModePlan {
+				for i := range catalog.Engines {
+					if catalog.Engines[i].ID == assistantEngineCodex {
+						catalog.Engines[i].Configured = status.Connected
+						catalog.Engines[i].Personal = status.Connected
+					}
+				}
+			}
+		}
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool, _ = h.engine.CloudPoolStatus()
