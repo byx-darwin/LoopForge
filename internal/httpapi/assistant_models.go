@@ -335,8 +335,10 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		var planStatus chatgptplan.Status
 		if h.chatGPTPlan != nil {
 			if status, err := h.chatGPTPlan.Status(user.ID); err == nil && status.Mode == chatgptplan.ModePlan {
+				planStatus = status
 				for i := range catalog.Engines {
 					if catalog.Engines[i].ID == assistantEngineCodex {
 						catalog.Engines[i].Configured = status.Connected
@@ -370,7 +372,19 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				}
 			}
 		}
-		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
+		// The composer uses these prefixed models before the single-executor
+		// picker. A selected subscription owns the cloud Codex catalog, even
+		// when this speaker also has a saved API key and gateway models.
+		catalogUser := user
+		if planStatus.Mode == chatgptplan.ModePlan && !runnerLogin[assistantEngineCodex] {
+			catalogUser.CodexAPIKey, catalogUser.CodexBaseURL, catalogUser.CodexModels = "", "", nil
+			if planStatus.Connected {
+				// On a catalog outage leave Codex empty. The dedicated models endpoint
+				// can retry without hiding the speaker's other engines.
+				catalogUser.CodexModels, _ = h.chatGPTPlan.Models(c.Request.Context(), user.ID)
+			}
+		}
+		models, pending := assistantEngineModels(c.Request.Context(), catalogUser, runnerLogin)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
 		if designer {

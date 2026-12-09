@@ -155,6 +155,8 @@ func GitOnlyRepositoryProvider(provider string) bool {
 }
 
 type Repository struct {
+	MRCIPolicies map[string]MRBranchCIPolicy `json:"mrCiPolicies,omitempty"`
+
 	ID                         string    `json:"id"`
 	ProjectID                  string    `json:"projectId"`
 	Provider                   string    `json:"provider"`
@@ -206,14 +208,16 @@ func PublicRepositories(items []Repository) []Repository {
 }
 
 type RepositoryContext struct {
-	RepositoryID      string `json:"repositoryId"`
-	Provider          string `json:"provider"`
-	Name              string `json:"name"`
-	GongfengProjectID string `json:"gongfengProjectId,omitempty"`
-	WebURL            string `json:"webUrl,omitempty"`
-	CloneURL          string `json:"cloneUrl,omitempty"`
-	BaseBranch        string `json:"baseBranch"`
-	WorkBranch        string `json:"workBranch,omitempty"`
+	// MRCIPolicy is frozen by the engine from the registered repository and exact base.
+	MRCIPolicy        *MRBranchCIPolicy `json:"mrCiPolicy,omitempty"`
+	RepositoryID      string            `json:"repositoryId"`
+	Provider          string            `json:"provider"`
+	Name              string            `json:"name"`
+	GongfengProjectID string            `json:"gongfengProjectId,omitempty"`
+	WebURL            string            `json:"webUrl,omitempty"`
+	CloneURL          string            `json:"cloneUrl,omitempty"`
+	BaseBranch        string            `json:"baseBranch"`
+	WorkBranch        string            `json:"workBranch,omitempty"`
 	// RequireExistingWorkBranch resumes the named remote branch and forbids
 	// creating a replacement when that branch is missing.
 	RequireExistingWorkBranch bool   `json:"requireExistingWorkBranch,omitempty"`

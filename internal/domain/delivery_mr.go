@@ -9,11 +9,12 @@ import (
 // DeliveryMR is one merge request delivered for a work item. A multi-repository
 // LOOP delivers at most one MR per run repository.
 type DeliveryMR struct {
-	RepositoryID string `json:"repositoryId,omitempty"`
-	Repository   string `json:"repository,omitempty"`
-	Project      string `json:"project,omitempty"`
-	IID          int    `json:"iid,omitempty"`
-	URL          string `json:"url"`
+	CI           *MRCIEvidence `json:"ci,omitempty"`
+	RepositoryID string        `json:"repositoryId,omitempty"`
+	Repository   string        `json:"repository,omitempty"`
+	Project      string        `json:"project,omitempty"`
+	IID          int           `json:"iid,omitempty"`
+	URL          string        `json:"url"`
 	// State is the classified delivery state (merged, integrated, opened, closed, unknown).
 	State        string `json:"state,omitempty"`
 	TargetBranch string `json:"targetBranch,omitempty"`

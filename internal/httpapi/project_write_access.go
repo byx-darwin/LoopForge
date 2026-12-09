@@ -149,6 +149,7 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/approve":            true,
 	"/api/runs/:id/reject":             true,
 	"/api/runs/:id/retry":              true,
+	"/api/runs/:id/recheck-ci":         true,
 	"/api/runs/:id/decline-retry":      true,
 	"/api/runs/:id/cancel":             true,
 	"/api/runs/:id/pause":              true,

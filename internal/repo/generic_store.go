@@ -47,6 +47,9 @@ func (r *CatalogRepo) putGenericTemplate(template GenericTemplate) error {
 	if id == "" {
 		return errors.New("generic template workflow id is required")
 	}
+	if err := domain.ValidateDeliveryGates(template.Workflow); err != nil {
+		return err
+	}
 	template.Workflow.ID = id
 	template.Workflow.Generic = true
 	template.Workflow.ProjectID = ""
@@ -88,6 +91,9 @@ func (r *CatalogRepo) UpdateGenericWorkflow(workflow domain.WorkflowDefinition) 
 		return domain.WorkflowDefinition{}, err
 	}
 	if err := domain.ValidateWorkflowKnowledge(workflow); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
+	if err := domain.ValidateDeliveryGates(workflow); err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
 	if err := domain.ValidateWorkflowMetricStages(workflow); err != nil {

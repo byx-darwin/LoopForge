@@ -11,6 +11,7 @@ export const loopRunStatus = {
 
 export function loopRunStatusLabel(item, { step = false } = {}) {
   if (item?.pauseRequested) return loopRunStatus.paused;
+  if (step && item?.status === "waiting_ci") return uiText("等待 MR CI", "Waiting for MR CI");
   if (step && item?.status === "waiting_approval" && /用户暂停|paused by user/i.test(item.activity || ""))
     return loopRunStatus.paused;
   if (step && item?.status === "succeeded")

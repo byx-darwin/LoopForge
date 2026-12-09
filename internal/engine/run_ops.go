@@ -179,6 +179,12 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
 		return fmt.Errorf("node is not waiting for approval")
 	}
+	// A role may independently request a human decision before CI begins.
+	// Accept that decision into the CI checkpoint; an operator pause during
+	// an existing CI checkpoint can only be resumed through ResumePaused.
+	if n.MRCI != nil && !n.MRCI.Passed {
+		return fmt.Errorf("该节点须先通过 MR CI 门禁")
+	}
 	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
 		return fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
 	}
@@ -206,6 +212,20 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		}
 	}
 	n.Status = "succeeded"
+	if ciMustPass(r, nodeID) || (n.MRCI != nil && n.MRCI.ManualGate != "") {
+		if n.MRCI == nil {
+			n.MRCI = e.newNodeMRCI(r, "")
+		} else {
+			// The user accepted the human gate. CI must still be current after
+			// an arbitrarily long pause, without asking for approval twice.
+			n.MRCI.ManualGate = ""
+			n.MRCI.Passed, n.MRCI.Confirm = false, true
+			n.MRCI.NextCheckAt, n.MRCI.Deadline = time.Time{}, time.Now().UTC().Add(ciTimeout)
+			n.MRCI.Revision++
+		}
+		n.Status, n.Activity = "waiting_ci", "正在核验交付仓库与 CI"
+		e.event(&r, nodeID, "gate.ci.started", n.Activity)
+	}
 	n.RouteDecision = routeDecision
 	n.FinishedAt = time.Now().UTC()
 	note := recordHumanContext(&r, nodeID, lang.Text("人工批准继续", "Approved to continue"), humanContext)
@@ -269,6 +289,9 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	n := r.Nodes[nodeID]
 	if n == nil {
 		return fmt.Errorf("pass node not found")
+	}
+	if ciMustPass(r, nodeID) {
+		return fmt.Errorf("该节点须先通过 MR CI 门禁")
 	}
 	// A hard script parked at waiting_approval because a human paused the
 	// run mid-execution (see nodeCancelled/pauseAt) can also be passed
@@ -369,6 +392,25 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	if err := e.guardRoutingRoleDrift(r, target); err != nil {
 		return err
 	}
+	if source := r.Nodes[req.NodeID]; source != nil && source.MRCI != nil && !source.MRCI.Passed {
+		var findings []string
+		for _, row := range source.MRCI.Repositories {
+			if row.State == "passed" || row.State == "unchanged" || row.State == "no_ci" {
+				continue
+			}
+			findings = append(findings, fmt.Sprintf("%s %s → %s %s %s：%s", row.Repository, row.SourceBranch, row.TargetBranch, row.URL, row.HeadSHA, row.Detail))
+			if row.Evidence != nil {
+				for _, check := range row.Evidence.Checks {
+					if check.State != "passed" {
+						findings = append(findings, fmt.Sprintf("%s (%s) %s", check.Name, check.State, check.URL))
+					}
+				}
+			}
+		}
+		if len(findings) > 0 {
+			req.Reason = strings.TrimSpace(req.Reason + "\n" + strings.Join(findings, "\n"))
+		}
+	}
 	reset := descendants(wf, target)
 	reset[target] = true
 	if req.NodeID != "" && req.NodeID != target {
@@ -394,6 +436,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 				interrupted[id] = true
 			}
 			nr.Status = "pending"
+			nr.MRCI = nil
 			nr.Activity = ""
 			nr.ResumeSessionID = ""
 			nr.GateResult = nil
@@ -662,6 +705,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 				stale = append(stale, nr.ChildRunID)
 			}
 			nr.Status = "pending"
+			nr.MRCI = nil
 			nr.RouteDecision, nr.SkipReason = nil, ""
 			nr.Error = ""
 			nr.Output = ""
@@ -893,6 +937,11 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	}
 	for _, id := range paused {
 		nr := r.Nodes[id]
+		if nr.MRCI != nil && !nr.MRCI.Passed {
+			nr.Status, nr.Error, nr.Activity = "waiting_ci", "", "继续核验 CI"
+			nr.FinishedAt = time.Time{}
+			continue
+		}
 		restoredFeedback := ""
 		if nr.Status == "pending" && nr.Activity == "切回 SOP，等待继续" {
 			restoredFeedback = nr.Feedback

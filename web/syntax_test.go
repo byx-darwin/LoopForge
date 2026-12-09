@@ -976,17 +976,20 @@ global.state = {
     tasks: [{runId:'run-afp', issueId:'iss-afp'}],
     repositories: [{id:'repo-platform', projectId:'platform'}],
     runs: [
-      {id:'run-afp', status:'waiting', executionContext:{responsibleUserId:7}},
+      {id:'run-afp', status:'waiting', nodes:{review:{status:'waiting_approval'}}, executionContext:{responsibleUserId:7}},
       {id:'run-align', status:'waiting', workflowId:'scheduled-baseline-align', executionContext:{projectId:'platform', responsibleUserId:7}, repository:{name:'SkillHub', repositoryId:'repo-platform'}},
-      {id:'run-gslb', status:'waiting', executionContext:{projectId:'gslb', responsibleUserId:7}},
-      {id:'run-other-user', status:'waiting', executionContext:{projectId:'gslb', responsibleUserId:99}},
+      {id:'run-gslb', status:'waiting', nodes:{review:{status:'waiting_approval'}}, executionContext:{projectId:'gslb', responsibleUserId:7}},
+      {id:'run-ci-only', status:'waiting', nodes:{mr:{status:'waiting_ci'}}, executionContext:{projectId:'gslb',responsibleUserId:7}},
+      {id:'run-ci-and-review', status:'waiting', nodes:{mr:{status:'waiting_ci'},review:{status:'waiting_approval'}}, executionContext:{projectId:'gslb',responsibleUserId:7}},
+      {id:'run-paused', status:'waiting', pauseRequested:true, executionContext:{projectId:'gslb',responsibleUserId:7}},
+      {id:'run-other-user', status:'waiting', nodes:{review:{status:'waiting_approval'}}, executionContext:{projectId:'gslb', responsibleUserId:99}},
     ]
   }
 };
 eval(code.slice(code.indexOf('function runContext(r){'), code.indexOf('function taskTriggerInfo(')));
 eval(code.slice(code.indexOf('function runProjectId(r){'), code.indexOf('function preferredWorkflow(')));
 eval(code.slice(code.indexOf('function approvalItems(){'), code.indexOf('async function cancelRunFlow(')));
-assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb']);
+assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb','run-ci-and-review','run-paused']);
 state.projectFilter = 'platform';
 assert.deepEqual(approvalItems().map(r => r.id), ['run-afp']);
 state.data.runs[1].executionContext = {responsibleUserId:7};

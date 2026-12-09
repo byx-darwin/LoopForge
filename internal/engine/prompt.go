@@ -249,6 +249,9 @@ func hostedMRBlurb(st *repo.Store, run domain.Run) string {
 	if hasMR && strings.Contains(art.Content, "merge_requests") {
 		return lang.Text("已有本轮 MR，在本轮工作分支上更新，禁止另开分支：\n", "This run has a PR/MR. Update it from the current work branch; do not create a new branch:\n") + clip(art.Content) + "\n" + searchHint
 	}
+	if workflowHasMRCI(run.WorkflowSnapshot) {
+		return lang.Text("在托管平台按仓库及本轮来源、目标分支查询已有 PR/MR；匹配时更新原 PR/MR，仅在确认没有匹配项时创建。", "Check the host for the repository and the current source and target branches. Update the matching PR/MR, or create one if none exists.")
+	}
 	return lang.Text("本轮还没有 MR。对当前工作分支 git push 后创建新 MR。", "This run has no PR/MR yet. Push the current work branch before creating one.")
 }
 

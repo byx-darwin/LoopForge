@@ -114,6 +114,10 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	if !h.canManageProjectRepositories(c, v.ProjectID) {
 		return
 	}
+	if err := domain.ValidateMRCIPolicies(v.MRCIPolicies); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if body.PreferredSandboxID != nil {
 		v.PreferredSandboxID = strings.TrimSpace(*body.PreferredSandboxID)
 	} else if exists {
@@ -339,6 +343,18 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
 	if _, ok := h.repo.Project(v.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
+		return
+	}
+	// An older editor may omit this field. Preserve trusted policies only for
+	// the same project and canonical remote after URL parsing has finished.
+	if v.Provider == "github" && v.MRCIPolicies == nil {
+		if old, ok := h.repo.Repository(v.ID); ok && old.ProjectID == v.ProjectID &&
+			old.Provider == v.Provider && strings.EqualFold(old.GongfengProjectID, v.GongfengProjectID) {
+			v.MRCIPolicies = old.MRCIPolicies
+		}
+	}
+	if v.Provider != "github" && len(v.MRCIPolicies) != 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "当前仅 GitHub 仓库支持 MR CI 分支策略"})
 		return
 	}
 	if err := h.repo.PutRepository(v); err != nil {

@@ -321,7 +321,7 @@ func (h *runsHandlers) authorizePreflightDraft(c *gin.Context, draft *domain.Wor
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
 	switch c.FullPath() {
-	case "/api/runs/:id/approve", "/api/runs/:id/reject", "/api/runs/:id/retry", "/api/runs/:id/decline-retry", "/api/runs/:id/pause", "/api/runs/:id/resume", "/api/runs/:id/refresh-sop", "/api/runs/:id/pass":
+	case "/api/runs/:id/approve", "/api/runs/:id/reject", "/api/runs/:id/recheck-ci", "/api/runs/:id/retry", "/api/runs/:id/decline-retry", "/api/runs/:id/pause", "/api/runs/:id/resume", "/api/runs/:id/refresh-sop", "/api/runs/:id/pass":
 		if h.rejectNonSOPControl(c, id) {
 			return
 		}
@@ -475,6 +475,13 @@ func (h *runsHandlers) run(c *gin.Context) {
 				return
 			}
 			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+		}
+	case "/api/runs/:id/recheck-ci":
+		var req struct {
+			NodeID string `json:"nodeId"`
+		}
+		if decode(c, &req) && !rejectBlockedIssueRun(h.deps, c, id) && h.requireRunNodeApprover(c, id, req.NodeID) {
+			respond(c, h.engine.RecheckMRCI(id, req.NodeID))
 		}
 	case "/api/runs/:id/decline-retry":
 		var req struct {

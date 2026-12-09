@@ -41,7 +41,13 @@ func (e *Engine) updateRunAt(id string, settling bool, mutate func(*domain.Run))
 // rejected the write, that error. A skipped update (missing run or a lease
 // held elsewhere) is not an error.
 func (e *Engine) updateRunAtErr(id string, settling bool, mutate func(*domain.Run)) (bool, error) {
-	return e.updateRunAfterCheck(id, settling, nil, mutate)
+	updated, err := e.updateRunAfterCheck(id, settling, nil, mutate)
+	if !settling && errors.Is(err, repo.ErrRunDecisionStale) {
+		// A CI recheck on another API instance changed the checkpoint while
+		// this worker was committing a sibling result. Apply it to fresh state.
+		return e.updateRunAfterCheck(id, settling, nil, mutate)
+	}
+	return updated, err
 }
 
 // updateRunAfterCheck also allows a caller to handle a snapshot with a
@@ -78,7 +84,9 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		mutate(&r)
 	}
 	var err error
-	if settling {
+	if settling || workflowHasMRCI(r.WorkflowSnapshot) {
+		// Rechecks can come from an API process while the lease owner is
+		// running sibling nodes. Fence every snapshot of this opt-in run.
 		err = e.repo.PutRunSettlement(r)
 	} else {
 		err = e.repo.PutRun(r)

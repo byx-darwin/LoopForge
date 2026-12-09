@@ -351,7 +351,7 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 		}
 		now := time.Now().UTC()
 		for nodeID, nr := range r.Nodes {
-			if nr == nil || (nr.Status != "running" && nr.Status != "pending_input") {
+			if nr == nil || (nr.Status != "running" && nr.Status != "pending_input" && nr.Status != "waiting_ci") {
 				continue
 			}
 			nr.Status = "waiting_approval"
@@ -476,7 +476,7 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 // person, which makes a late failure settlement stale.
 func hasActiveNode(r domain.Run) bool {
 	for _, nr := range r.Nodes {
-		if nr != nil && (nr.Status == "running" || nr.Status == "waiting_approval" || nr.Status == "pending_input") {
+		if nr != nil && (nr.Status == "running" || nr.Status == "waiting_approval" || nr.Status == "pending_input" || nr.Status == "waiting_ci") {
 			return true
 		}
 	}
@@ -489,7 +489,7 @@ func hasActiveNode(r domain.Run) bool {
 // 最终报 "retry node not found"。
 func (e *Engine) cancelRunningNodes(r *domain.Run) {
 	for nodeID, nr := range r.Nodes {
-		if nr == nil || nr.Status != "running" {
+		if nr == nil || (nr.Status != "running" && nr.Status != "waiting_ci") {
 			continue
 		}
 		nr.Status = "cancelled"

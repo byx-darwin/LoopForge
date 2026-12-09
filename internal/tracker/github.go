@@ -21,12 +21,20 @@ type githubClient struct {
 	http              *http.Client
 }
 
-func (s *Service) githubClient(project string) (*githubClient, error) {
+func (s *Service) newGitHubClient(project, token string) (*githubClient, error) {
 	path := strings.TrimPrefix(project, "github:")
 	info, ok := domain.ParseRepositoryURL("https://github.com/" + path)
 	if !ok || info.Project != project {
 		return nil, fmt.Errorf("invalid GitHub repository")
 	}
+	base := s.githubAPIBase
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	return &githubClient{base: base, path: path, token: token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+func (s *Service) githubClient(project string) (*githubClient, error) {
 	var token string
 	if s.projectAuth != nil {
 		for _, repo := range s.projectAuth.Repositories() {
@@ -39,11 +47,7 @@ func (s *Service) githubClient(project string) (*githubClient, error) {
 			break
 		}
 	}
-	base := s.githubAPIBase
-	if base == "" {
-		base = "https://api.github.com"
-	}
-	return &githubClient{base: base, path: path, token: token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return s.newGitHubClient(project, token)
 }
 
 // githubClientForRun authenticates as the run did: its push token when set,
@@ -86,6 +90,10 @@ func (s *Service) githubTokenForUser(userID int64) string {
 }
 
 func (g *githubClient) request(method, suffix string, input, output any) error {
+	return g.requestContext(context.Background(), method, suffix, input, output)
+}
+
+func (g *githubClient) requestContext(ctx context.Context, method, suffix string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
@@ -94,7 +102,7 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 		}
 		body = bytes.NewReader(b)
 	}
-	r, err := http.NewRequest(method, g.base+"/repos/"+g.path+suffix, body)
+	r, err := http.NewRequestWithContext(ctx, method, g.base+"/repos/"+g.path+suffix, body)
 	if err != nil {
 		return err
 	}

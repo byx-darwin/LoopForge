@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestChatGPTPlanStartRequiresLocalBrowserSession(t *testing.T) {
 
 func TestChatGPTPlanHTTPFlowIsolationAndSpeakerModels(t *testing.T) {
 	assistant, speaker := workbenchFixture(t)
-	otherUser := domain.User{ID: 77, LoginName: "other-speaker", CodexAPIKey: "other-api-key"}
+	otherUser := domain.User{ID: 77, LoginName: "other-speaker", CodexModels: []domain.CLIModel{{ID: "other-api-model"}}, CodexAPIKey: "other-api-key"}
 	if err := assistant.repo.PutUser(otherUser); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestChatGPTPlanHTTPFlowIsolationAndSpeakerModels(t *testing.T) {
 	h.status(cStatus)
 	if wStatus.Code != http.StatusOK || !strings.Contains(wStatus.Body.String(), `"email":"speaker@example.org"`) ||
 		strings.Contains(wStatus.Body.String(), "secret-plan-access-tok") || strings.Contains(wStatus.Body.String(), "secret-plan-refresh-tok") {
-		t.Fatalf("unexpected status response: %s", wStatus.Body)
+		t.Fatalf("unexpected account status or credential disclosure (HTTP %d)", wStatus.Code)
 	}
 
 	// 4. Other user is strictly isolated
@@ -139,15 +140,44 @@ func TestChatGPTPlanHTTPFlowIsolationAndSpeakerModels(t *testing.T) {
 	cOtherStatus.Request.Host = "127.0.0.1:8090"
 	cOtherStatus.Request.AddCookie(&http.Cookie{Name: authCookieName, Value: "other-cookie"})
 	h.status(cOtherStatus)
-	if strings.Contains(wOtherStatus.Body.String(), "speaker@example.org") || strings.Contains(wOtherStatus.Body.String(), `"connected":true`) {
-		t.Fatalf("account isolation violated: %s", wOtherStatus.Body)
+	if wOtherStatus.Code != http.StatusOK || strings.Contains(wOtherStatus.Body.String(), "speaker@example.org") || strings.Contains(wOtherStatus.Body.String(), `"connected":true`) {
+		t.Fatalf("account isolation violated (HTTP %d)", wOtherStatus.Code)
 	}
 
 	// 5. Speaker AI conversation model catalog & bindAssistantChatGPTPlan
-	cModels, wModels := workbenchContext(speaker, http.MethodGet, "/api/assistant/models?engine=codex", bytes.NewBuffer(nil))
+	cModels, wModels := workbenchContext(speaker, http.MethodGet, "/api/assistant/models?executor=codex", bytes.NewBuffer(nil))
 	assistant.models(cModels)
-	if wModels.Code != http.StatusOK || !strings.Contains(wModels.Body.String(), `"gpt-5.4"`) {
-		t.Fatalf("assistant models failed: %d %s", wModels.Code, wModels.Body)
+	var catalog assistantModelCatalog
+	if wModels.Code != http.StatusOK || json.Unmarshal(wModels.Body.Bytes(), &catalog) != nil {
+		t.Fatalf("invalid speaker catalog response (HTTP %d)", wModels.Code)
+	}
+	if catalog.Default != "gpt-5.4" || len(catalog.Models) != 2 || catalog.Models[0].ID != "gpt-5.4" || catalog.Models[1].ID != "gpt-5.4-mini" {
+		t.Fatalf("expected the connected speaker's two subscription models, got default %q and %d models", catalog.Default, len(catalog.Models))
+	}
+
+	// The composer first uses the combined catalog and only asks for a single
+	// executor if no models for it were listed. Both paths must agree.
+	codexModelIDs := func(user domain.User) []string {
+		t.Helper()
+		c, w := workbenchContext(user, http.MethodGet, "/api/assistant/models", bytes.NewBuffer(nil))
+		assistant.models(c)
+		var response assistantModelCatalog
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+			t.Fatalf("invalid combined catalog (HTTP %d)", w.Code)
+		}
+		var ids []string
+		for _, model := range response.Models {
+			if model.Engine == assistantEngineCodex {
+				ids = append(ids, model.ID)
+			}
+		}
+		return ids
+	}
+	if got := codexModelIDs(speaker); !slices.Equal(got, []string{"codex:gpt-5.4", "codex:gpt-5.4-mini"}) {
+		t.Fatalf("combined catalog did not list the speaker's subscription models: %v", got)
+	}
+	if got := codexModelIDs(otherUser); !slices.Equal(got, []string{"codex:other-api-model"}) {
+		t.Fatalf("unexpected model catalog for the other speaker: %v", got)
 	}
 
 	target := &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeCloud}
@@ -158,7 +188,7 @@ func TestChatGPTPlanHTTPFlowIsolationAndSpeakerModels(t *testing.T) {
 		t.Fatalf("expected bindAssistantChatGPTPlan to succeed, got %d: %s", wBind.Code, wBind.Body)
 	}
 	if model != "codex:gpt-5.4" || boundUser.CodexPlanAccessToken != "secret-plan-access-tok" {
-		t.Fatalf("unexpected bound model=%q token=%q", model, boundUser.CodexPlanAccessToken)
+		t.Fatalf("unexpected bound model or subscription credential for model %q", model)
 	}
 
 	// Model not in account's available models is rejected
@@ -176,6 +206,9 @@ func TestChatGPTPlanHTTPFlowIsolationAndSpeakerModels(t *testing.T) {
 	h.disconnect(cDisc)
 	if wDisc.Code != http.StatusOK || !strings.Contains(wDisc.Body.String(), `"mode":"chatgpt_plan"`) || !strings.Contains(wDisc.Body.String(), `"connected":false`) {
 		t.Fatalf("disconnect should keep mode=chatgpt_plan with connected=false: %s", wDisc.Body)
+	}
+	if got := codexModelIDs(speaker); len(got) != 0 {
+		t.Fatalf("disconnected plan advertised %d fallback Codex models", len(got))
 	}
 	cAfterDisc, wAfterDisc := workbenchContext(speaker, http.MethodPost, "/api/assistant/chat", bytes.NewBufferString("{}"))
 	retryModel := "codex:gpt-5.4"
@@ -195,7 +228,7 @@ func TestChatGPTPlanHTTPFlowIsolationAndSpeakerModels(t *testing.T) {
 	cApiTurn, wApiTurn := workbenchContext(speaker, http.MethodPost, "/api/assistant/chat", bytes.NewBufferString("{}"))
 	boundUser = speaker
 	if !bindAssistantChatGPTPlan(cApiTurn, service, &boundUser, target, assistantEngineCodex, &retryModel) || boundUser.CodexPlanAccessToken != "" {
-		t.Fatalf("api_key mode should pass through without plan token: code=%d tok=%q", wApiTurn.Code, boundUser.CodexPlanAccessToken)
+		t.Fatalf("api_key mode should pass through without a subscription credential (HTTP %d)", wApiTurn.Code)
 	}
 }
 

@@ -1,0 +1,20 @@
+name: Delivery CI acceptance
+on:
+  pull_request:
+    paths:
+      - .github/fixtures/delivery-ci.json
+      - .github/workflows/delivery-ci-acceptance.yml
+permissions:
+  contents: read
+jobs:
+  fixture:
+    name: Delivery fixture
+    if: github.head_ref == 'codex/ci-acceptance-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify expected delivery evidence
+        run: jq -e '.verified == true' .github/fixtures/delivery-ci.json
