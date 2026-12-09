@@ -1095,7 +1095,8 @@
     <label class="modal-label" for="runWorkflowChoice">LOOP 流程</label><select id="runWorkflowChoice" class="select"></select>
     <label class="modal-label" for="runRepositoryChoice">代码仓库</label><select id="runRepositoryChoice" class="select"></select>
     <div id="runModalTaskFields">
-      <label class="modal-label" for="runInput">任务输入</label><textarea id="runInput" placeholder="例如：实现用户登录接口，并补充单元测试"></textarea>
+      <label class="modal-label" for="runInput">任务输入</label><textarea id="runInput" placeholder="例如：实现用户登录接口，并补充单元测试" aria-describedby="runInputHint"></textarea>
+      <p id="runInputHint" class="modal-hint">写明交付目标，并列出一条可验证的结果。</p>
       <div class="modal-knowledge-row"><button id="runKnowledgeRefsBtn" type="button" class="button ghost small">关联我的知识库</button><button id="runKnowledgeRefsResetBtn" type="button" class="button ghost small" hidden>恢复默认</button><span id="runKnowledgeRefsSummary" class="modal-hint">默认按节点或角色配置</span></div>
     </div>
     <section id="runWorkflowReadiness" data-workflow-readiness aria-live="polite"></section>
