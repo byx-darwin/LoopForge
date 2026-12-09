@@ -8,6 +8,9 @@ import (
 // ErrMRCIChanged invalidates a previously pinned source, target or merge candidate.
 var ErrMRCIChanged = errors.New("MR identity or commit changed")
 
+// ErrMRCIMergePending keeps a previously approved merge waiting for fresh checks.
+var ErrMRCIMergePending = errors.New("waiting for current PR checks")
+
 // MRCIQuery binds a live inspection to the delivery PR and its expected
 // branches. RequiredChecks comes from the trusted repository/base policy;
 // configured names identify checks produced by the GitHub Actions app.

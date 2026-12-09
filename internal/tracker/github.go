@@ -103,6 +103,10 @@ func (e *githubHTTPError) Error() string {
 }
 
 func (g *githubClient) requestContext(ctx context.Context, method, suffix string, input, output any) error {
+	return g.requestURL(ctx, method, g.base+"/repos/"+g.path+suffix, input, output)
+}
+
+func (g *githubClient) requestURL(ctx context.Context, method, endpoint string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
@@ -111,7 +115,7 @@ func (g *githubClient) requestContext(ctx context.Context, method, suffix string
 		}
 		body = bytes.NewReader(b)
 	}
-	r, err := http.NewRequestWithContext(ctx, method, g.base+"/repos/"+g.path+suffix, body)
+	r, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return err
 	}

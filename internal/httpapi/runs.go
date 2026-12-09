@@ -798,5 +798,5 @@ func decisionExpectation(nodeID string, expected *domain.NodeDecisionExpectation
 	if expected == nil {
 		return nil
 	}
-	return []engine.NodeExpectation{{NodeID: nodeID, Status: expected.Status, Attempt: expected.Attempt, ReworkCount: expected.ReworkCount}}
+	return []engine.NodeExpectation{{NodeID: nodeID, Status: expected.Status, Attempt: expected.Attempt, ReworkCount: expected.ReworkCount, MRCIRevision: expected.MRCIRevision}}
 }

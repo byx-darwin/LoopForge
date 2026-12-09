@@ -25,6 +25,11 @@ function reworkTarget(node,nodes,workflow){
   return {id,name:workflowStepDisplayName(workflow,(nodes||[]).find(n=>n.id===id))||id};
 }
 function queuedRunActionBlocked(runId){if(cachedRun(runId)?.status!=='queued')return false;toast(lfT('运行正在排队，请先取消排队','This run is queued — cancel the queue first'),'err');return true}
+function isMRMergeApproval(node){return node?.mrCI?.manualGate==='merge-default-branch'}
+function mergeApprovalDecision(fromEl){
+  if(fromEl?.dataset?.mergeRevision===undefined)return undefined;
+  return {status:'waiting_approval',attempt:Number(fromEl.dataset.mergeAttempt),reworkCount:Number(fromEl.dataset.mergeRework),mrCiRevision:Number(fromEl.dataset.mergeRevision)};
+}
 function waitingActionButtons(runId,nodeId,nr,node,nodes,run=cachedRun(runId),small=true){
   if(!runAcceptsApproval(run)||nr?.status!=='waiting_approval'||runRecoveryKind(nr))return '';
   const size=small?' small':'';
@@ -32,13 +37,22 @@ function waitingActionButtons(runId,nodeId,nr,node,nodes,run=cachedRun(runId),sm
   const target=reworkTarget(node,nodes,run?.workflowSnapshot);
   const rework=target?`<button class="button ghost${size}" data-reject="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}" data-i18n-data>${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream')}</button>`:'';
   const retryLabel=isScriptWorkflowNode(node)?'重试当前节点':'补充信息，重跑当前节点';
-  return `<button class="button primary${size}" data-approve="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">确认通过，继续下游</button><button class="button ghost${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">${retryLabel}</button>${rework}`;
+  const merge=isMRMergeApproval(nr);
+  const expected=merge?` data-merge-revision="${Number(nr.mrCI.revision)}" data-merge-attempt="${Number(nr.attempt||0)}" data-merge-rework="${Number(nr.reworkCount||0)}"`:'';
+  const label=merge?lfT('确认合并并同步','Approve merge and sync'):lfT('确认通过，继续下游','Approve and continue');
+  return `<button class="button primary${size}" data-approve="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}"${expected}>${label}</button><button class="button ghost${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">${retryLabel}</button>${rework}`;
 }
 // approvalWaitReason 说明人工门禁为什么停下：哪些上一步已完成待检查、确认后继续哪一步、
 // 不通过打回到哪一步，以及节点配置的「确认要求」。中文与 internal/domain/approval_reason.go、
 // chatbot/src/runs.js 同规则同文案；英文界面直接生成英文句子。句子里嵌着 LOOP 名、步骤名
 // 和确认要求这些用户数据，渲染时要标 data-i18n-data，不能交给片段翻译拼成中英混排。
 function approvalWaitReason(run,nodeId){
+  const result=run?.nodes?.[nodeId];
+  if(isMRMergeApproval(result)){
+    const targets=(result.mrCI.repositories||[]).filter(r=>r.mergeAfterApproval&&r.state==='passed'&&!r.mergedSha)
+      .map(r=>`${r.repository||r.repositoryId} PR #${r.iid} → ${r.targetBranch} (${(r.headSha||'').slice(0,12)})`).join(' / ');
+    return lfT(`CI 已通过。确认后系统将合并并同步 ${targets}。`,`CI passed. Approval will merge and sync ${targets}.`);
+  }
   const wf=run?.workflowSnapshot||{},nodes=wf.nodes||[],edges=wf.edges||[];
   const index=nodes.findIndex(n=>n.id===nodeId);
   if(index<0)return '';
@@ -179,7 +193,7 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   const question=exhausted?lfT('是否重试当前节点？','Retry this step?'):requested;
   const summary=String(gate?.summary||'').trim();
   const items=(gate?.findings||[]).map(f=>String(f.title||'').trim()).filter(Boolean);
-  const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):'';
+  const why=isMRMergeApproval(nr)||(!question&&!summary&&!items.length&&node?.type==='approval')?approvalWaitReason(run,node?.id):'';
   return `<div class="approval-question">
     ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
     ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}
@@ -782,7 +796,7 @@ async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}
 }
-async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
+async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl),expected:mergeApprovalDecision(fromEl)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 async function rejectRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const target=String(fromEl?.dataset?.target||'').trim(),targetName=String(fromEl?.dataset?.targetName||target).trim();if(!target)return toast(lfT('当前节点没有配置上游返工目标','This step has no upstream step to send work back to'),'err');const reason=await afPrompt({title:lfT(`退回上游「${targetName}」重做`,`Send work back to “${targetName}”`),titleData:true,message:lfT(`将重置「${targetName}」及其全部下游节点。请输入返工原因：`,`This resets “${targetName}” and everything after it. Enter the reason:`),messageData:true,defaultValue:lfT('验证未通过，请上游修复后重新提交','Verification failed — fix it upstream and resubmit')});if(reason===null||reason===undefined)return;try{await api(`/api/runs/${runId}/reject`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,targetId:target,reason,context:readHumanContext(fromEl)}))});toast(lfT(`已退回「${targetName}」，开始重跑后续流程`,`Sent back to “${targetName}”. Rerunning downstream`),'ok',undefined,{data:true});await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 function approvalStatusBadgeHTML(paused){
   const [tone,icon,label]=paused?['neutral','pause','已暂停']:['warn','pending-review','待确认'];
@@ -805,7 +819,7 @@ function approvalSelectable(r){
   if(!r||r.status!=='waiting'||!runAcceptsApproval(r))return false;
   const nodeId=waitingNodeId(r),nr=r.nodes?.[nodeId];
   if(nodeDecisionBlock(r,nodeId))return false;
-  return !!nodeId&&nr?.status==='waiting_approval'&&!turnsExhausted(nr)&&!runRecoveryKind(nr);
+  return !!nodeId&&nr?.status==='waiting_approval'&&!turnsExhausted(nr)&&!runRecoveryKind(nr)&&!isMRMergeApproval(nr);
 }
 function approvalSelectedRuns(items){
   const selection=approvalSelection();

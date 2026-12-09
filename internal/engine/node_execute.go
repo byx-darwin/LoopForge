@@ -1158,6 +1158,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if repositoryFallback != "" {
 				prompt = runtime.GitPreparationFallbackPrompt(lang, current.RepositoryContexts(), repositoryFallback) + prompt
 			}
+			if node.DeliveryGate == domain.DeliveryGateMRCI && !current.ExecutionContext.IsEvolutionReplay() &&
+				mergeDeliveryEnabled(current.RepositoryContexts()) {
+				prompt += lang.Text(
+					"\n\n向本轮仓库上下文指定的目标分支创建或复用草稿 PR，交付准确的 PR 链接、源分支、目标分支和头提交。创建后交回平台。平台核验并回填 CI，取得本次 PR 的人工合并确认后再执行合并和同步。角色不得合并、改目标或更新默认分支。",
+					"\n\nCreate or reuse a draft PR for the target pinned in the run. Deliver the PR link, source, target, and exact head commit. LoopForge will verify and write back CI, then merge and sync after explicit human approval. The role must not merge, retarget the PR, or update the default branch.")
+			}
 			prompt += projectCredentialNote
 			if current.ExecutionContext.SharedScheduleID != "" {
 				version, assetErr := e.repo.SharedScheduleVersion(current.ExecutionContext.SharedScheduleID, current.ExecutionContext.SharedScheduleVersion)

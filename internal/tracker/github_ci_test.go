@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -22,6 +23,9 @@ type ciFixture struct {
 	denied, conflict, pushDuringRead, editBeforePatch, newerRun bool
 	unprotected, checksDenied                                   bool
 	pullReads                                                   int
+	defaultBranch                                               string
+	draft, merged                                               bool
+	readyCalls, mergeCalls                                      int
 }
 
 func newCIFixture(t *testing.T) (*ciFixture, *Service, domain.MRCIQuery) {
@@ -48,6 +52,24 @@ func (f *ciFixture) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	enc := json.NewEncoder(w)
 	switch {
+	case p == "/graphql":
+		f.readyCalls++
+		f.draft = false
+		_ = enc.Encode(map[string]any{"data": map[string]any{"markPullRequestReadyForReview": map[string]any{"pullRequest": map[string]bool{"isDraft": false}}}})
+	case p == "":
+		_ = enc.Encode(map[string]string{"default_branch": f.defaultBranch})
+	case p == "/pulls/4/merge" && r.Method == http.MethodPut:
+		var in struct {
+			SHA    string
+			Method string `json:"merge_method"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.SHA != f.head || in.Method != "merge" || f.draft {
+			http.Error(w, "unpinned merge", http.StatusConflict)
+			return
+		}
+		f.mergeCalls++
+		f.merged = true
+		_ = enc.Encode(map[string]any{"sha": f.merge, "merged": true})
 	case p == "/pulls/4":
 		if r.Method == "PATCH" {
 			if r.Header.Get("If-Match") != "" {
@@ -73,7 +95,11 @@ func (f *ciFixture) serve(w http.ResponseWriter, r *http.Request) {
 			head = strings.Repeat("d", 40)
 		}
 		w.Header().Set("ETag", `"rev"`)
-		_ = enc.Encode(map[string]any{"number": 4, "state": "open", "head": ref("feat", head, f.fork), "base": ref("main", f.base, "o/r"), "merge_commit_sha": f.merge, "mergeable": true, "body": f.body})
+		state := "open"
+		if f.merged {
+			state = "closed"
+		}
+		_ = enc.Encode(map[string]any{"number": 4, "node_id": "fixture", "state": state, "draft": f.draft, "merged": f.merged, "head": ref("feat", head, f.fork), "base": ref("main", f.base, "o/r"), "merge_commit_sha": f.merge, "mergeable": true, "body": f.body})
 	case p == "/git/commits/"+f.merge:
 		_ = enc.Encode(map[string]any{"sha": f.merge, "parents": []map[string]string{{"sha": f.base}, {"sha": f.mergeParent}}})
 	case p == "/branches/main":
@@ -291,5 +317,34 @@ func TestMRCIUnrecognizedCheckStateBlocks(t *testing.T) {
 	state, _ := ciOutcome([]domain.MRCICheck{{State: "new-provider-state"}}, 1)
 	if state != "unknown" {
 		t.Fatalf("unrecognized state reported as %s", state)
+	}
+}
+
+func TestMergeApprovedMRChecksDefaultAndRecoversRemoteMutation(t *testing.T) {
+	f, s, q := newCIFixture(t)
+	f.defaultBranch, f.draft = "dev", true
+	ev, err := s.InspectMRCI(t.Context(), q)
+	if err != nil || ev.State != "passed" {
+		t.Fatalf("fixture CI: %+v %v", ev, err)
+	}
+	if _, err := s.MergeApprovedMR(t.Context(), q, ev); !errors.Is(err, domain.ErrMRCIChanged) || f.readyCalls != 0 {
+		t.Fatalf("changed remote default advanced delivery: %v", err)
+	}
+	f.defaultBranch = "main"
+	if _, err := s.MergeApprovedMR(t.Context(), q, ev); !errors.Is(err, domain.ErrMRCIMergePending) || f.readyCalls != 1 || f.mergeCalls != 0 {
+		t.Fatalf("expected draft transition followed by a fresh check: %v", err)
+	}
+	f.status, f.conclusion = "in_progress", ""
+	if _, err := s.MergeApprovedMR(t.Context(), q, ev); !errors.Is(err, domain.ErrMRCIMergePending) || f.mergeCalls != 0 {
+		t.Fatalf("merged while current CI was pending: %v", err)
+	}
+	f.status, f.conclusion = "completed", "success"
+	got, err := s.MergeApprovedMR(t.Context(), q, ev)
+	if err != nil || got != f.merge || f.mergeCalls != 1 {
+		t.Fatalf("merge: %q %v (calls: %d)", got, err, f.mergeCalls)
+	}
+	got, err = s.MergeApprovedMR(t.Context(), q, ev)
+	if err != nil || got != f.merge || f.mergeCalls != 1 {
+		t.Fatalf("recover merge: %q %v (calls: %d)", got, err, f.mergeCalls)
 	}
 }

@@ -214,6 +214,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		e.FindBranchMRsInto = syncSvc.FindBranchMRsInto
 		e.InspectMRCI = syncSvc.InspectMRCI
 		e.WriteMRCI = syncSvc.WriteMRCI
+		e.MergeApprovedMR = syncSvc.MergeApprovedMR
+		e.VerifyMRDefaultBranch = syncSvc.VerifyMRDefaultBranch
 	}
 	// Wake long-polling CLI runners the moment the engine queues a task.
 	e.SetRunnerDispatchNotify(func(provider string) { api.runners.runnerWaiters.notify([]string{provider}) })

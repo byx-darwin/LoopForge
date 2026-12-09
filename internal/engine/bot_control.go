@@ -10,6 +10,7 @@ import (
 type NodeExpectation struct {
 	NodeID, Status       string
 	Attempt, ReworkCount int
+	MRCIRevision         *int
 }
 
 func checkNodeExpectation(run domain.Run, expected []NodeExpectation) error {

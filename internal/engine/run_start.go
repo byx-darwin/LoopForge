@@ -257,6 +257,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	now := time.Now().UTC()
 	id := fmt.Sprintf("run-%d", now.UnixNano())
 	e.freezeMRCIPolicies(wf, repositories, executionContext.ProjectID)
+	if err := e.verifyMergeDefaultsAtStart(ctx, repositories, executionContext); err != nil {
+		return domain.Run{}, err
+	}
 	var firstRepository domain.RepositoryContext
 	if len(repositories) > 0 {
 		firstRepository = repositories[0]

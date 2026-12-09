@@ -68,6 +68,7 @@ func (e *Engine) newNodeMRCI(r domain.Run, manual string) *domain.NodeMRCI {
 		row := domain.RepositoryMRCI{RepositoryID: rc.RepositoryID, Repository: rc.Name, Project: rc.GongfengProjectID, SourceBranch: writableWorkBranch(rc), TargetBranch: repositoryBaseBranch(rc), State: "pending"}
 		if policy := rc.MRCIPolicy; policy != nil {
 			row.RequiredChecks, row.NoCIReason = policy.RequiredChecks, policy.NoCIReason
+			row.MergeAfterApproval = policy.MergeAfterApproval && !r.ExecutionContext.IsEvolutionReplay()
 		}
 		ci.Repositories = append(ci.Repositories, row)
 	}
@@ -174,34 +175,7 @@ func (e *Engine) ciInventory(ctx context.Context, r domain.Run, nodeID string, r
 	if rc == nil || rc.CloneURL == "" || row.SourceBranch == "" || row.TargetBranch == "" || row.SourceBranch == row.TargetBranch {
 		return ciWork{}, errors.New("仓库缺少可核验的远端或独立工作分支")
 	}
-	command := ciInventoryCommand(*rc)
-	var out string
-	var err error
-	if runner := e.defaultExecutionRunner(r); runner != "" {
-		out, err = e.dispatchRunnerCommand(ctx, runner, r.ID, nodeID, runnerWorkspaceRel(r, nodeID), command, nil)
-	} else {
-		var profile domain.SandboxProfile
-		if sn := r.WorkflowSnapshot.SandboxSnapshot; sn != nil {
-			profile = sn.Profile
-		} else {
-			var ok bool
-			if profile, ok = e.repo.WorkflowSandbox(r.WorkflowSnapshot.SandboxProfileID); !ok {
-				return ciWork{}, errors.New("找不到交付工作区配置")
-			}
-		}
-		req, err := workflowSandboxRequirements(e.repo, r.WorkflowSnapshot)
-		if err != nil {
-			return ciWork{}, err
-		}
-		sb, _, err := e.acquireRunEnvironment(ctx, r, profile, req)
-		if err != nil {
-			return ciWork{}, err
-		}
-		out, err = sb.Exec(ctx, runtime.CommandSpec{Argv: []string{"sh", "-c", command}, Provider: "verification", OwnProcessGroup: true, CredentialBindings: []runtime.CredentialBinding{runtime.BindGit}}, nil)
-		if err != nil {
-			return ciWork{}, errors.New(ciInventoryFailure(out))
-		}
-	}
+	out, err := e.runCIRepositoryCommand(ctx, r, nodeID, ciInventoryCommand(*rc))
 	if err != nil {
 		return ciWork{}, errors.New(ciInventoryFailure(out))
 	}
@@ -215,6 +189,34 @@ func (e *Engine) ciInventory(ctx context.Context, r domain.Run, nodeID string, r
 		return ciWork{}, errors.New("远端分支提交无效")
 	}
 	return ciWork{p.Tip, f[1], p.Ahead > 0}, nil
+}
+
+func (e *Engine) runCIRepositoryCommand(ctx context.Context, r domain.Run, nodeID, command string) (string, error) {
+	var out string
+	var err error
+	if runner := e.defaultExecutionRunner(r); runner != "" {
+		out, err = e.dispatchRunnerCommand(ctx, runner, r.ID, nodeID, runnerWorkspaceRel(r, nodeID), command, nil)
+	} else {
+		var profile domain.SandboxProfile
+		if sn := r.WorkflowSnapshot.SandboxSnapshot; sn != nil {
+			profile = sn.Profile
+		} else {
+			var ok bool
+			if profile, ok = e.repo.WorkflowSandbox(r.WorkflowSnapshot.SandboxProfileID); !ok {
+				return "", errors.New("找不到交付工作区配置")
+			}
+		}
+		req, err := workflowSandboxRequirements(e.repo, r.WorkflowSnapshot)
+		if err != nil {
+			return "", err
+		}
+		sb, _, err := e.acquireRunEnvironment(ctx, r, profile, req)
+		if err != nil {
+			return "", err
+		}
+		out, err = sb.Exec(ctx, runtime.CommandSpec{Argv: []string{"sh", "-c", command}, Provider: "verification", OwnProcessGroup: true, CredentialBindings: []runtime.CredentialBinding{runtime.BindGit}}, nil)
+	}
+	return out, err
 }
 
 func ciSHA(s string) bool {
@@ -256,6 +258,12 @@ func (e *Engine) inspectCIRepository(ctx context.Context, r domain.Run, nodeID, 
 		}
 	} else if row.State == "unchanged" {
 		return
+	}
+	if row.MergeAfterApproval && e.VerifyMRDefaultBranch != nil {
+		if err := e.VerifyMRDefaultBranch(ctx, ciQuery(r, *row, token).BranchMRQuery); err != nil {
+			row.State, row.Detail = "unknown", err.Error()
+			return
+		}
 	}
 	if e.InspectMRCI == nil || !strings.HasPrefix(row.Project, "github:") {
 		row.State, row.Detail = "unsupported", "托管平台未提供可核验的 MR CI 数据"
@@ -408,7 +416,10 @@ func (e *Engine) checkNodeMRCI(ctx context.Context, runID string, node domain.Wo
 			e.event(live, node.ID, "gate.ci.passed", activity)
 			if ci.ManualGate != "" {
 				nr.Status = "waiting_approval"
-				e.event(live, node.ID, "gate.waiting", "等待人工验证："+ci.ManualGate)
+				if ci.ManualGate == domain.MRCIMergeApprovalGate {
+					nr.Activity = "CI 已通过，等待确认合并 PR 并同步默认分支"
+				}
+				e.event(live, node.ID, "gate.waiting", nr.Activity)
 			} else {
 				e.event(live, node.ID, "node.succeeded", node.Name+" 已完成")
 			}
@@ -462,6 +473,9 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 	if ci.NextCheckAt.After(ci.Deadline) {
 		ci.NextCheckAt = ci.Deadline
 	}
+	if ci.MergeApproved {
+		return e.advanceApprovedMRMerge(ctx, run, nodeID, ci, token)
+	}
 	writing := false
 	writeFailed := false
 	for i := range ci.Repositories {
@@ -500,6 +514,9 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 			return "等待核验 CI"
 		}
 		row := &ci.Repositories[i]
+		if row.MergedSHA != "" {
+			continue
+		}
 		e.inspectCIRepository(ctx, run, nodeID, token, row, ci.Confirm)
 		needsWrite = needsWrite || row.Writeback == "pending"
 		switch row.State {
@@ -533,7 +550,7 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 	// the live managed block at release; a matching body needs no patch.
 	for i := range ci.Repositories {
 		row := &ci.Repositories[i]
-		if row.State == "unchanged" {
+		if row.State == "unchanged" || row.MergedSHA != "" {
 			continue
 		}
 		if !e.currentCIWrite(run, nodeID, ci.Revision) {
@@ -545,6 +562,12 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 				return row.Detail
 			}
 			return "CI 证据回填失败，等待重试"
+		}
+	}
+	for _, row := range ci.Repositories {
+		if row.MergeAfterApproval && row.State == "passed" && row.MergedSHA == "" {
+			ci.ManualGate = domain.MRCIMergeApprovalGate
+			break
 		}
 	}
 	ci.Passed = true

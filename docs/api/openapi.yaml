@@ -6010,6 +6010,9 @@ components:
         properties:
           requiredChecks: {type: array, minItems: 1, uniqueItems: true, items: {type: string}}
           noCIReason: {type: string, minLength: 1}
+          mergeAfterApproval:
+            type: boolean
+            description: Requires explicit approval of the checked PR before LoopForge merges and synchronizes the GitHub default branch. Requires requiredChecks.
     WorkBranchNaming:
       type: object
       description: Naming settings for newly created SOP work branches. Repositories without settings use the feature/ prefix.

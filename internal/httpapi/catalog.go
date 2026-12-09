@@ -357,6 +357,12 @@ func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "当前仅 GitHub 仓库支持 MR CI 分支策略"})
 		return
 	}
+	for branch, rule := range v.MRCIPolicies {
+		if rule.MergeAfterApproval && !domain.SameGitBranch(branch, v.DefaultBranch) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "确认后合并只能为仓库的默认分支启用"})
+			return
+		}
+	}
 	if err := h.repo.PutRepository(v); err != nil {
 		respond(c, err)
 		return

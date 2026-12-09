@@ -388,3 +388,39 @@ func TestMRCIChangedWritebackReturnsToInventory(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestMRCIMergeApprovalPinsEvidence(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	e := New(s, runtime.NewManager(t.TempDir()))
+	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	wf := domain.WorkflowDefinition{ID: "merge-approved", Nodes: []domain.WorkflowNode{{ID: "mr", Type: "agent", DeliveryGate: "mr-ci"}}}
+	run := domain.Run{ID: "approve-exact-merge", Status: "waiting", WorkflowID: wf.ID, WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{"mr": {
+		NodeID: "mr", Status: "waiting_approval", MRCI: &domain.NodeMRCI{Passed: true, Revision: 4, ManualGate: domain.MRCIMergeApprovalGate, Repositories: []domain.RepositoryMRCI{{
+			MergeAfterApproval: true, State: "passed", HeadSHA: head, BaseSHA: base, Evidence: &domain.MRCIEvidence{HeadSHA: head, BaseSHA: base, State: "passed"},
+		}}},
+	}}}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Approve(run.ID, "mr", "generic approval"); err == nil {
+		t.Fatal("generic approval must not authorize a remote merge")
+	}
+	revision := 3
+	expected := NodeExpectation{NodeID: "mr", Status: "waiting_approval", MRCIRevision: &revision}
+	if err := e.Approve(run.ID, "mr", "old approval", expected); err == nil {
+		t.Fatal("stale approval must not authorize a remote merge")
+	}
+	revision = 4
+	if err := e.Approve(run.ID, "mr", "confirm", expected); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := s.RunState(run.ID)
+	step := stored.Nodes["mr"]
+	if step.Status != "waiting_ci" || !step.MRCI.MergeApproved || step.MRCI.Repositories[0].Evidence.HeadSHA != head {
+		t.Fatalf("approval did not persist the merge and pin its exact evidence: %+v", step.MRCI)
+	}
+}

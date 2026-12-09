@@ -182,6 +182,11 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	// A role may independently request a human decision before CI begins.
 	// Accept that decision into the CI checkpoint; an operator pause during
 	// an existing CI checkpoint can only be resumed through ResumePaused.
+	if n.MRCI != nil && n.MRCI.ManualGate == domain.MRCIMergeApprovalGate {
+		if len(expected) == 0 || expected[0].MRCIRevision == nil || *expected[0].MRCIRevision != n.MRCI.Revision {
+			return fmt.Errorf("请查看当前仓库和提交，并确认本次 PR 合并")
+		}
+	}
 	if n.MRCI != nil && !n.MRCI.Passed {
 		return fmt.Errorf("该节点须先通过 MR CI 门禁")
 	}
@@ -218,6 +223,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		} else {
 			// The user accepted the human gate. CI must still be current after
 			// an arbitrarily long pause, without asking for approval twice.
+			if n.MRCI.ManualGate == domain.MRCIMergeApprovalGate {
+				n.MRCI.MergeApproved = true
+			}
 			n.MRCI.ManualGate = ""
 			n.MRCI.Passed, n.MRCI.Confirm = false, true
 			n.MRCI.NextCheckAt, n.MRCI.Deadline = time.Time{}, time.Now().UTC().Add(ciTimeout)

@@ -126,10 +126,12 @@ function addRepoCIRule(branch='',rule={}){
   row.innerHTML=`<label class="pa-field"><span>${lfT('目标分支','Target branch')}</span><input class="pa-input" data-ci-branch placeholder="main"></label>
     <label class="pa-field"><span>${lfT('必需的 GitHub Actions 检查（每行一个）','Required GitHub Actions checks (one per line)')}</span><textarea class="pa-input" data-ci-checks rows="2"></textarea></label>
     <label class="pa-field"><span>${lfT('仅无 CI 的分支填写豁免原因','Reason for a branch with no CI')}</span><input class="pa-input" data-ci-exemption></label>
+    <label><input type="checkbox" data-ci-merge> ${lfT('通过 CI 后由系统在人工确认时合并到默认分支','Merge into the default branch after CI and explicit approval')}</label>
     <button type="button" class="button ghost small" data-remove-ci-rule>${lfT('移除此规则','Remove rule')}</button>`;
   row.querySelector('[data-ci-branch]').value=branch;
   row.querySelector('[data-ci-checks]').value=(rule.requiredChecks||[]).join('\n');
   row.querySelector('[data-ci-exemption]').value=rule.noCIReason||'';
+  row.querySelector('[data-ci-merge]').checked=rule.mergeAfterApproval===true;
   row.querySelector('[data-remove-ci-rule]').onclick=()=>row.remove();
   host.appendChild(row);
   return row;
@@ -143,7 +145,12 @@ function repoCIRules(){
     if(!branch||Object.hasOwn(policies,branch)||Boolean(checks.length)===Boolean(reason)){
       throw new Error(lfT('每条规则需要唯一目标分支，并填写必需检查或无 CI 原因。','Each rule needs a unique target branch and either required checks or a reason for no CI.'));
     }
+    const mergeAfterApproval=row.querySelector('[data-ci-merge]').checked;
+    if(mergeAfterApproval&&(reason||branch!==$('#repoDrawerForm').elements.defaultBranch.value.trim())){
+      throw new Error(lfT('确认后合并仅支持已配置必需检查的默认分支。','Approve-and-merge requires a default branch with required checks.'));
+    }
     policies[branch]=reason?{noCIReason:reason}:{requiredChecks:checks};
+    if(mergeAfterApproval)policies[branch].mergeAfterApproval=true;
   }
   return policies;
 }

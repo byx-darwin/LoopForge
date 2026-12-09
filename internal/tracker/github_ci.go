@@ -22,11 +22,13 @@ type ciRef struct {
 	}
 }
 type ciPull struct {
-	Number      int
-	State, Body string
-	Head, Base  ciRef
-	MergeSHA    string `json:"merge_commit_sha"`
-	Mergeable   *bool
+	NodeID        string `json:"node_id"`
+	Draft, Merged bool
+	Number        int
+	State, Body   string
+	Head, Base    ciRef
+	MergeSHA      string `json:"merge_commit_sha"`
+	Mergeable     *bool
 }
 
 func (s *Service) ciClient(q domain.MRCIQuery) (*githubClient, error) {
@@ -51,12 +53,20 @@ func (s *Service) ciClient(q domain.MRCIQuery) (*githubClient, error) {
 }
 
 func (g *githubClient) ciPull(ctx context.Context, q domain.MRCIQuery) (ciPull, error) {
+	p, err := g.deliveryCIPull(ctx, q)
+	if err == nil && p.State != "open" {
+		err = fmt.Errorf("%w: GitHub PR is no longer open", domain.ErrMRCIChanged)
+	}
+	return p, err
+}
+
+func (g *githubClient) deliveryCIPull(ctx context.Context, q domain.MRCIQuery) (ciPull, error) {
 	var p ciPull
 	err := g.requestContext(ctx, "GET", "/pulls/"+strconv.Itoa(q.IID), nil, &p)
 	if err != nil {
 		return p, err
 	}
-	if p.Number != q.IID || p.State != "open" || !strings.EqualFold(p.Head.Repo.FullName, g.path) || !strings.EqualFold(p.Base.Repo.FullName, g.path) || p.Head.Ref != q.SourceBranch || p.Base.Ref != q.TargetBranch || !fullCommit.MatchString(p.Head.SHA) || !fullCommit.MatchString(p.Base.SHA) || (q.HeadSHA != "" && q.HeadSHA != p.Head.SHA) {
+	if p.Number != q.IID || !strings.EqualFold(p.Head.Repo.FullName, g.path) || !strings.EqualFold(p.Base.Repo.FullName, g.path) || p.Head.Ref != q.SourceBranch || p.Base.Ref != q.TargetBranch || !fullCommit.MatchString(p.Head.SHA) || !fullCommit.MatchString(p.Base.SHA) || (q.HeadSHA != "" && q.HeadSHA != p.Head.SHA) {
 		return p, fmt.Errorf("%w: open GitHub PR does not match the delivery repository, branches, and head", domain.ErrMRCIChanged)
 	}
 	return p, nil

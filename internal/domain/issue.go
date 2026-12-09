@@ -428,7 +428,8 @@ type HumanDecision struct {
 
 // NodeDecisionExpectation binds a workbench action to the attempt being viewed.
 type NodeDecisionExpectation struct {
-	Status      string `json:"status"`
-	Attempt     int    `json:"attempt"`
-	ReworkCount int    `json:"reworkCount"`
+	MRCIRevision *int   `json:"mrCiRevision,omitempty"`
+	Status       string `json:"status"`
+	Attempt      int    `json:"attempt"`
+	ReworkCount  int    `json:"reworkCount"`
 }
