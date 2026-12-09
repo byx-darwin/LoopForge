@@ -215,6 +215,18 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				ready = append(ready, node)
 			}
 		}
+		ciDelay := time.Duration(0)
+		for _, node := range wf.Nodes {
+			nr := r.Nodes[node.ID]
+			if nr != nil && nr.Status == "waiting_ci" && nr.MRCI != nil && !nr.MRCI.Blocked && !inflight[node.ID] {
+				delay := time.Until(nr.MRCI.NextCheckAt)
+				if delay <= 0 {
+					ready = append(ready, node)
+				} else if ciDelay == 0 || delay < ciDelay {
+					ciDelay = delay
+				}
+			}
+		}
 		running := len(inflight)
 		inflightMu.Unlock()
 		if len(ready) == 0 && running > 0 {
@@ -229,6 +241,13 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			continue
 		}
 		if len(ready) == 0 {
+			if ciDelay > 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(min(ciDelay, 2*time.Second)):
+				}
+				continue
+			}
 			if allSucceeded(wf, r) {
 				rework, err := e.integrateScheduledRun(runID)
 				if err != nil {
@@ -322,6 +341,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		orphanRunningTicks = 0
 		for _, node := range ready {
 			node := node
+			checkCI := r.Nodes[node.ID].Status == "waiting_ci"
 			inflightMu.Lock()
 			inflight[node.ID] = true
 			inflightMu.Unlock()
@@ -337,6 +357,10 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					default:
 					}
 				}()
+				if checkCI {
+					e.checkNodeMRCI(ctx, runID, node, generation)
+					return
+				}
 				e.executeNode(ctx, runID, wf, node, prepareWorkspace)
 			}()
 		}
@@ -537,6 +561,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				return
 			}
 		}
+		nr.MRCI = nil
 		nr.LegacyRoutingReplay = false
 		started = true
 		r.Status = "running"
@@ -1392,6 +1417,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					continue
 				}
 				if strings.EqualFold(gate.Mode, domain.VerificationModeMR) {
+					if node.DeliveryGate == domain.DeliveryGateMRCI {
+						continue
+					}
+
 					live, _ := e.repo.RunProgress(runID)
 					mrErr := e.verifyRunMRs(live, gitTok, func(rc domain.RepositoryContext) (pushedWork, error) {
 						target := executionTarget{Scope: domain.ExecutionScopeRepositories, Repository: &rc}
@@ -1604,6 +1633,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if !shouldCommitNodeOutcome(current, current.Nodes[node.ID], executionGeneration, executionAttempt, true) {
 		return
 	}
+	var ci *domain.NodeMRCI
+	if node.DeliveryGate == domain.DeliveryGateMRCI {
+		ci = e.newNodeMRCI(current, manualGateName)
+	}
 	var outcomeNode *domain.NodeRun
 	commit := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
@@ -1616,7 +1649,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		nr.Output = output
 		nr.Error = ""
 		markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, artifacts)
-		if manualGateName != "" {
+		if ci != nil {
+			nr.Status, nr.MRCI, nr.Activity = "waiting_ci", ci, "正在核验交付仓库与 CI"
+			e.event(r, node.ID, "gate.ci.started", nr.Activity)
+		} else if manualGateName != "" {
 			nr.Status = "waiting_approval"
 			nr.RecoveryState = domain.RunRecoveryNone
 			nr.FinishedAt = time.Now().UTC()
@@ -1667,7 +1703,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	for _, artifact := range artifacts {
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.published", Phase: "finish", Message: artifact.Name, Attributes: map[string]any{"artifactId": artifact.ID, "path": artifact.Path, "mediaType": artifact.MediaType, "size": artifact.Size, "sha256": artifact.SHA256}})
 	}
-	if manualGateName != "" {
+	if ci != nil || manualGateName != "" {
 		return
 	}
 	if domain.IsPreviewBuildNode(node.ID) {

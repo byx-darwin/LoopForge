@@ -717,7 +717,7 @@ func (e *Engine) settleOrphan(runID, reason string) {
 	e.updateRun(runID, func(r *domain.Run) {
 		now := time.Now().UTC()
 		for _, nr := range r.Nodes {
-			if nr.Status == "running" || nr.Status == "pending_input" || (status == "cancelled" && nr.Status == "waiting_approval") {
+			if nr.Status == "running" || nr.Status == "pending_input" || nr.Status == "waiting_ci" || (status == "cancelled" && nr.Status == "waiting_approval") {
 				if status == "cancelled" {
 					nr.Status, nr.Error, nr.FinishedAt = "cancelled", "", now
 					nr.Activity = "已由用户取消"

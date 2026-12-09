@@ -162,6 +162,11 @@ func firstNodeWithStatus(wf domain.WorkflowDefinition, r domain.Run, status stri
 }
 
 func hasWaiting(wf domain.WorkflowDefinition, r domain.Run) bool {
+	for _, node := range wf.Nodes {
+		if n := r.Nodes[node.ID]; n != nil && n.Status == "waiting_ci" && n.MRCI != nil && n.MRCI.Blocked {
+			return true
+		}
+	}
 	_, ok := firstNodeWithStatus(wf, r, "waiting_approval")
 	return ok
 }
@@ -182,6 +187,9 @@ func validate(wf domain.WorkflowDefinition) error {
 }
 
 func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
+	if err := domain.ValidateDeliveryGates(wf); err != nil {
+		return err
+	}
 	if err := domain.ValidateWorkflowKnowledge(wf); err != nil {
 		return err
 	}

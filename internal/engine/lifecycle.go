@@ -95,7 +95,7 @@ const pipelineFailedMessage = "流水线执行失败"
 // run: integrateScheduledRun performs the merge afterwards. Marking the run
 // succeeded in that window deletes the checkout while the push is using it.
 func scheduledIntegratePending(r domain.Run) bool {
-	if strings.TrimSpace(r.ExecutionContext.ScheduleJobID) == "" {
+	if strings.TrimSpace(r.ExecutionContext.ScheduleJobID) == "" || workflowHasMRCI(r.WorkflowSnapshot) {
 		return false
 	}
 	for _, rc := range r.RepositoryContexts() {
@@ -141,7 +141,7 @@ func (e *Engine) forceTerminate(runID, status, msg string) {
 				continue
 			}
 			switch nr.Status {
-			case "running", "pending_input", "waiting_approval":
+			case "running", "pending_input", "waiting_approval", "waiting_ci":
 				if status == "cancelled" {
 					nr.Status = "cancelled"
 					nr.Error = ""
@@ -179,6 +179,24 @@ func orphanSettleStatus(reason string) string {
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
 // lookup by work branch first, MR-bearing artifacts of the same project next.
 func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
+	// A completed CI gate already identified the exact MR. A branch-only
+	// lookup may point at a different PR or at an earlier unchanged delivery.
+	var latest *domain.NodeRun
+	for _, def := range run.WorkflowSnapshot.Nodes {
+		n := run.Nodes[def.ID]
+		if n != nil && n.Status == "succeeded" && n.MRCI != nil && n.MRCI.Passed && (latest == nil || n.FinishedAt.After(latest.FinishedAt)) {
+			latest = n
+		}
+	}
+	if latest != nil {
+		var mrs []domain.DeliveryMR
+		for _, row := range latest.MRCI.Repositories {
+			if row.IID > 0 && row.Evidence != nil && row.Writeback == "written" {
+				mrs = append(mrs, domain.DeliveryMR{RepositoryID: row.RepositoryID, Repository: row.Repository, Project: row.Project, IID: row.IID, URL: row.URL, TargetBranch: row.TargetBranch, CI: row.Evidence})
+			}
+		}
+		return mrs
+	}
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
 		if artifact.Content != "" || domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {

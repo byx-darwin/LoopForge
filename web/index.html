@@ -1189,6 +1189,11 @@
         <div class="pa-fs"><div class="pa-toggle-card"><div><b>设为项目默认仓库</b><span>新需求默认在此仓库上执行。</span></div><button type="button" class="pa-switch" id="repoDrawerDefault" role="switch" aria-checked="false" aria-label="设为项目默认仓库"></button></div></div>
         <details class="pa-fs pa-adv" id="repoDrawerAdvanced">
           <summary><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>高级设置</summary>
+          <section id="repoDrawerCI" class="pa-fs">
+            <h5>MR 必需 CI 检查</h5>
+            <p class="pa-fs-hint">按目标分支补充 GitHub Actions 检查，分支保护规则始终参与核验。</p>
+            <div data-ci-rules></div><button type="button" class="button ghost small" data-add-ci-rule>添加分支规则</button>
+          </section>
           <label class="pa-field"><span class="pa-field-l">本机源码路径</span><input class="pa-input mono" name="localPath" placeholder="/srv/project"><span class="pa-field-h">仅本机 Runner 使用；沙箱执行会忽略。</span></label>
         </details>
       </div>

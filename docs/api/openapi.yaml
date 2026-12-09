@@ -4069,6 +4069,31 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/runs/{runId}/recheck-ci:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Runs]
+      operationId: recheckRunNodeCI
+      description: Schedule a fresh inspection of the delivery PRs for a waiting node.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId]
+              properties:
+                nodeId: {type: string}
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/runs/{runId}/retry:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -5923,6 +5948,7 @@ components:
         gongfengProjectId: {type: string, description: Legacy wire field for repository identity; GitHub uses github:owner/repo. Prefer repoUrl.}
         defaultBranch: {type: string}
         integrateBranch: {type: string}
+        mrCiPolicies: {$ref: "#/components/schemas/MRCIPolicies"}
         preferredSandboxId: {type: string, description: Preferred sandbox for LOOPs with automatic sandbox selection. An empty string clears it.}
         provider: {type: string, description: GitHub is inferred from repoUrl; legacy provider values remain compatible, example: github}
         pipelineProjectId: {type: integer}
@@ -5962,6 +5988,7 @@ components:
           type: string
         preferredSandboxId:
           type: string
+        mrCiPolicies: {$ref: "#/components/schemas/MRCIPolicies"}
         workBranchNaming:
           $ref: "#/components/schemas/WorkBranchNaming"
         createdAt:
@@ -5972,6 +5999,17 @@ components:
           type: string
           format: date-time
           readOnly: true
+    MRCIPolicies:
+      type: object
+      description: Additional CI policy by exact target branch. An empty object clears the repository's policies.
+      additionalProperties:
+        type: object
+        oneOf:
+          - required: [requiredChecks]
+          - required: [noCIReason]
+        properties:
+          requiredChecks: {type: array, minItems: 1, uniqueItems: true, items: {type: string}}
+          noCIReason: {type: string, minLength: 1}
     WorkBranchNaming:
       type: object
       description: Naming settings for newly created SOP work branches. Repositories without settings use the feature/ prefix.
@@ -6465,6 +6503,10 @@ components:
         type:
           type: string
           enum: [agent, script, command, approval, sop]
+        deliveryGate:
+          type: string
+          enum: ["", mr-ci]
+          description: Wait for the current delivery MR's CI on an agent or script step.
         agentId:
           type: string
         executorId:
@@ -6650,6 +6692,15 @@ components:
       type: object
       additionalProperties: true
       properties:
+        mrCI:
+          type: object
+          readOnly: true
+          properties:
+            repositories: {type: array, items: {$ref: "#/components/schemas/OpenObject"}}
+            blocked: {type: boolean}
+            passed: {type: boolean}
+            nextCheckAt: {type: string, format: date-time}
+            deadline: {type: string, format: date-time}
         nodeId:
           type: string
         status:

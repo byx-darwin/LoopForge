@@ -32,6 +32,9 @@ func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition,
 	}
 	isRemoteRunner := len(execCtx) > 0 && strings.EqualFold(strings.TrimSpace(execCtx[0].ExecutionMode), domain.ExecutionModeRunner)
 	for _, node := range wf.Nodes {
+		if node.DeliveryGate != "" {
+			return fmt.Errorf("进化回放不支持节点 %s 的 MR CI 门禁", node.ID)
+		}
 		if len(node.CredentialEnv) > 0 {
 			return fmt.Errorf("进化回放不允许节点「%s」使用外部凭据", node.ID)
 		}

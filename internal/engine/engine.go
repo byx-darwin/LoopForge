@@ -65,6 +65,9 @@ type Engine struct {
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
 	FindBranchMRsInto func(domain.BranchMRQuery) ([]domain.DeliveryMR, error)
 
+	InspectMRCI func(context.Context, domain.MRCIQuery) (domain.MRCIEvidence, error)
+	WriteMRCI   func(context.Context, domain.MRCIQuery, domain.MRCIEvidence) error
+
 	// knowledgeExecutor resolves user-owned Connectors and builds L0 catalogs.
 	knowledge *knowledge.Executor
 

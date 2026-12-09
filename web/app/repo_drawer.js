@@ -14,6 +14,16 @@ function syncRepoDrawerDetect(){
   const f=$('#repoDrawerForm');if(!f)return;
   const info=parseGongfengRepoURL(f.elements.repoUrl.value),box=$('#repoDrawerDetect');
   $('#repoDrawerSSH').hidden=info?.provider!=='ssh';
+  const ci=$('#repoDrawerCI');
+  ci.hidden=info?.provider!=='github';
+  if(info?.project&&ci.dataset.remote!==info.project.toLowerCase()){
+    ci.dataset.remote=info.project.toLowerCase();
+    ci.querySelector('[data-ci-rules]').replaceChildren();
+    const prior=(state.data.repositories||[]).find(r=>r.id===repoDrawerState.repoId);
+    if(prior?.gongfengProjectId?.toLowerCase()===ci.dataset.remote){
+      Object.entries(prior.mrCiPolicies||{}).forEach(([branch,rule])=>addRepoCIRule(branch,rule));
+    }
+  }
   renderGitSSHMissingHint($('#repoDrawerSSHMissing'),info);
   if(!info){box.hidden=true;return}
   repoDrawerError(false);
@@ -109,6 +119,34 @@ function repoBranchNamingPayload(form){
   const prefix=fields.workBranchPrefix.value;
   return {mode:'prefix',prefix:prefix==='custom'?fields.workBranchCustomPrefix.value.trim():prefix};
 }
+function addRepoCIRule(branch='',rule={}){
+  const host=$('#repoDrawerCI [data-ci-rules]');
+  const row=document.createElement('div');
+  row.className='pa-fs';row.dataset.ciRule='';
+  row.innerHTML=`<label class="pa-field"><span>${lfT('目标分支','Target branch')}</span><input class="pa-input" data-ci-branch placeholder="main"></label>
+    <label class="pa-field"><span>${lfT('必需的 GitHub Actions 检查（每行一个）','Required GitHub Actions checks (one per line)')}</span><textarea class="pa-input" data-ci-checks rows="2"></textarea></label>
+    <label class="pa-field"><span>${lfT('仅无 CI 的分支填写豁免原因','Reason for a branch with no CI')}</span><input class="pa-input" data-ci-exemption></label>
+    <button type="button" class="button ghost small" data-remove-ci-rule>${lfT('移除此规则','Remove rule')}</button>`;
+  row.querySelector('[data-ci-branch]').value=branch;
+  row.querySelector('[data-ci-checks]').value=(rule.requiredChecks||[]).join('\n');
+  row.querySelector('[data-ci-exemption]').value=rule.noCIReason||'';
+  row.querySelector('[data-remove-ci-rule]').onclick=()=>row.remove();
+  host.appendChild(row);
+  return row;
+}
+function repoCIRules(){
+  const policies=Object.create(null);
+  for(const row of $$('#repoDrawerCI [data-ci-rule]')){
+    const branch=row.querySelector('[data-ci-branch]').value.trim();
+    const checks=row.querySelector('[data-ci-checks]').value.split('\n').map(x=>x.trim()).filter(Boolean);
+    const reason=row.querySelector('[data-ci-exemption]').value.trim();
+    if(!branch||Object.hasOwn(policies,branch)||Boolean(checks.length)===Boolean(reason)){
+      throw new Error(lfT('每条规则需要唯一目标分支，并填写必需检查或无 CI 原因。','Each rule needs a unique target branch and either required checks or a reason for no CI.'));
+    }
+    policies[branch]=reason?{noCIReason:reason}:{requiredChecks:checks};
+  }
+  return policies;
+}
 function openRepoDrawer(repoId=''){
   const projectId=state.projectAdminDetailId;
   const project=(state.data.projects||[]).find(p=>p.id===projectId);
@@ -134,7 +172,10 @@ function openRepoDrawer(repoId=''){
   sandbox.value=preferred;
   fillRepoBranchNaming(f,repo?.workBranchNaming);
   f.elements.localPath.value=repo?.localPath||'';
-  $('#repoDrawerAdvanced').open=!!repo?.localPath;
+  $('#repoDrawerCI').dataset.remote=(repo?.gongfengProjectId||'').toLowerCase();
+  $('#repoDrawerCI [data-ci-rules]').replaceChildren();
+  Object.entries(repo?.mrCiPolicies||{}).forEach(([branch,rule])=>addRepoCIRule(branch,rule));
+  $('#repoDrawerAdvanced').open=!!repo?.localPath||Object.keys(repo?.mrCiPolicies||{}).length>0;
   $('#repoDrawerNameField').hidden=!repoDrawerState.nameTouched;
   $('#repoDrawerTitle').textContent=repo?'编辑代码仓库':'添加代码仓库';
   $('#repoDrawerSave').disabled=false;
@@ -201,6 +242,10 @@ async function saveRepoDrawer(e){
   }
   repoDrawerState.saving=true;$('#repoDrawerSave').disabled=true;
   try{
+    const policies=info.provider==='github'?repoCIRules():{};
+    const prior=(state.data.repositories||[]).find(r=>r.id===payload.id)?.mrCiPolicies||{};
+    if(JSON.stringify(prior)!==JSON.stringify(policies))payload.mrCiPolicies=policies;
+    else delete payload.mrCiPolicies;
     captureProjectAdminForm();
     const repo=await api('/api/repositories',{method:editing?'PUT':'POST',body:JSON.stringify(payload)});
     const list=state.data.repositories||(state.data.repositories=[]),ri=list.findIndex(r=>r.id===repo.id);
@@ -221,6 +266,7 @@ async function saveRepoDrawer(e){
 function bindRepoDrawer(){
   const f=$('#repoDrawerForm');if(!f||f.dataset.bound)return;f.dataset.bound='true';
   f.onsubmit=saveRepoDrawer;
+  f.querySelector('[data-add-ci-rule]').onclick=()=>addRepoCIRule().querySelector('[data-ci-branch]').focus();
   f.elements.repoUrl.addEventListener('input',syncRepoDrawerDetect);
   f.elements.name.addEventListener('input',()=>{repoDrawerState.nameTouched=!!f.elements.name.value.trim();syncRepoDrawerDetect()});
   f.elements.workBranchNamingMode.addEventListener('change',()=>syncRepoBranchNaming(f));

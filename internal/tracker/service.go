@@ -18,6 +18,7 @@ import (
 // Service orchestrates bidirectional sync between the local store and external
 // issue trackers (Gongfeng issues + TAPD stories).
 type Service struct {
+	ciWriteMu             sync.Mutex
 	githubAPIBase         string // Tests inject an HTTP server; production uses api.github.com.
 	gitHostAPIBase        string // Tests inject an HTTP server for every Git HTTP credential host.
 	cfg                   *syncConfigHolder

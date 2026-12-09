@@ -105,7 +105,7 @@ func (r Run) HistoricalGroup() bool {
 // running or paused for input that the agent asked for mid-step.
 func (r Run) HasActiveNode() bool {
 	for _, nr := range r.Nodes {
-		if nr != nil && (nr.Status == "running" || nr.Status == "pending_input") {
+		if nr != nil && (nr.Status == "running" || nr.Status == "pending_input" || (nr.Status == "waiting_ci" && nr.MRCI != nil && !nr.MRCI.Blocked)) {
 			return true
 		}
 	}
@@ -160,6 +160,7 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	MRCI            *NodeMRCI       `json:"mrCI,omitempty"`
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`
