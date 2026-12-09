@@ -1,5 +1,8 @@
-function renderCatalogScopes(){
-  const workflows=state.data?.workflows||[],agents=state.data?.agents||[];
+function renderCatalogScopes(listing=projectCatalogListing()){
+  const {workflows,agents,hideBuiltins}=listing;
+  if(hideBuiltins&&state.sopScope==='generic')state.sopScope='project';
+  const builtinTab=document.querySelector('[data-scope-for="sop"] [data-scope="generic"]');
+  if(builtinTab)builtinTab.hidden=hideBuiltins;
   const owned=workflows.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId));
   const sopArchived=owned.filter(w=>w.status==='archived').length;
   const sopShared=workflows.filter(w=>!catalogGeneric(w)&&w.status!=='archived'&&catalogShared(w.projectId,w.shared)).length;
@@ -747,8 +750,9 @@ function sopCatalogEmptyMessage(scope, writable, hasDefault){
 function renderSOPCatalog(){
   const writable=issueProjectWritable(state.projectFilter);
   const create=$('#newSOP');if(create)create.hidden=!writable;
-  renderCatalogScopes();
-  let workflows=scopedWorkflows();
+  const listing=projectCatalogListing();
+  renderCatalogScopes(listing);
+  let workflows=scopedWorkflows(listing.workflows);
   const metrics=new Map((state.data.workflowMetrics||[]).map(m=>[m.workflowId,m]));
   const live=liveRuns();
   const all=[...metrics.values()],totalRuns=all.reduce((n,m)=>n+(m.totalRuns||0),0),succeeded=all.reduce((n,m)=>n+(m.succeededRuns||0),0),failed=all.reduce((n,m)=>n+(m.failedRuns||0),0),tokens=all.reduce((n,m)=>n+(m.totalTokens||0),0);
@@ -770,7 +774,7 @@ function renderSOPCatalog(){
   $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} LOOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} 已发布</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} 负责人</span>`;
   const defaultHost=$('#sopProjectDefault');
   const project=(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
-  const projectDefault=(state.data?.workflows||[]).find(w=>w.id===project?.workflowId);
+  const projectDefault=listing.workflows.find(w=>w.id===project?.workflowId);
   if(defaultHost){
     defaultHost.hidden=!projectDefault;
     defaultHost.textContent=projectDefault?lfT(`项目默认 LOOP · ${projectDefault.name}`,`Project default LOOP · ${projectDefault.name}`):'';

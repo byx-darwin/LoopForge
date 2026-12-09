@@ -16,6 +16,8 @@ type Project struct {
 	Description      string `json:"description"`
 	Color            string `json:"color"`
 	WorkflowID       string `json:"workflowId,omitempty"`
+	// HideTemplateCatalogItems is a display preference for the project catalogs.
+	HideTemplateCatalogItems *bool `json:"hideTemplateCatalogItems,omitempty"`
 	// SOPPlaybooks are named requirement combos (e.g. 完整需求 / 仅后端).
 	// A requirement picks one; it does not inherit a single project-wide chain.
 	SOPPlaybooks []SOPPlaybook `json:"sopPlaybooks,omitempty"`

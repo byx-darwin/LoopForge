@@ -814,8 +814,33 @@ function catalogWorkflows(){return (state.data?.workflows||[]).filter(w=>!catalo
 function runnableWorkflowOptions(){
   return catalogWorkflows().filter(w=>w.status!=='archived').concat((state.data?.workflows||[]).filter(w=>catalogGeneric(w)&&w.status!=='archived').map(w=>({...w,name:`${lfT('通用','Built-in')} · ${w.name}`})));
 }
-function scopedWorkflows(){
-  const all=state.data?.workflows||[];
+function isTemplateWorkflowForProject(workflow,projectId){
+  return !!workflow.generic||(!!projectId&&workflow.projectId===projectId&&
+    (workflow.tags||[]).some(tag=>tag.startsWith('generic-source:')));
+}
+// Filter presentation only. The full catalog resolves saved bindings, default
+// workflows, history links and the roles in an open workflow.
+function projectCatalogListing(){
+  const workflows=state.data?.workflows||[],agents=state.data?.agents||[];
+  const project=(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
+  if(!project?.hideTemplateCatalogItems)return {workflows,agents,hideBuiltins:false};
+  const templateRoles=new Set(),usedRoles=new Set();
+  const listed=workflows.filter(w=>{
+    const hidden=isTemplateWorkflowForProject(w,project.id);
+    if(hidden||(w.status!=='archived'&&catalogVisible(w.projectId,w.shared))){
+      const roles=hidden?templateRoles:usedRoles;
+      for(const node of w.nodes||[])if(node.agentId)roles.add(node.agentId);
+    }
+    return !hidden;
+  });
+  const listedAgents=agents.filter(a=>{
+    const templateRole=a.projectId===project.id&&templateRoles.has(a.id);
+    const baselineRole=!a.projectId&&a.id==='baseline-align-resolver';
+    return usedRoles.has(a.id)||!(templateRole||baselineRole);
+  });
+  return {workflows:listed,agents:listedAgents,hideBuiltins:true};
+}
+function scopedWorkflows(all=projectCatalogListing().workflows){
   if(state.sopScope==='generic')return all.filter(w=>catalogGeneric(w));
   if(state.sopScope==='shared')return all.filter(w=>!catalogGeneric(w)&&w.status!=='archived'&&catalogShared(w.projectId,w.shared));
   return all.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId)&&(w.status==='archived')===(state.sopScope==='archived'));
@@ -953,7 +978,7 @@ async function refreshGenericWorkflowRoles(){
     renderProperties();
   }
 }
-function scopedAgents(){const all=state.data?.agents||[];return state.agentScope==='shared'?all.filter(a=>catalogShared(a.projectId,a.shared)):all.filter(a=>catalogOwned(a.projectId))}
+function scopedAgents(all=projectCatalogListing().agents){return state.agentScope==='shared'?all.filter(a=>catalogShared(a.projectId,a.shared)):all.filter(a=>catalogOwned(a.projectId))}
 function visibleAssets(items){return (items||[]).filter(assetVisible)}
 function visibleMCPAssets(items){const uid=state.currentUser&&!state.currentUser.isGuest?Number(state.currentUser.id):0;return (items||[]).filter(item=>item.scope==='project'?item.projectId===state.projectFilter:item.scope==='personal'&&!item.marketId&&uid>0&&Number(item.ownerUserId)===uid)}
 function projectQuery(){return state.projectFilter?`?projectId=${encodeURIComponent(state.projectFilter)}`:''}

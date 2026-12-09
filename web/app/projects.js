@@ -115,7 +115,7 @@ function projectMemberRole(role){const r=String(role||'').trim().toLowerCase();r
 function projectDraftFrom(project){const d=clone(project)||{};d.members=(d.members||[]).filter(m=>Number(m.userId)!==Number(d.ownerId)).map(m=>({userId:Number(m.userId)||0,role:projectMemberRole(m.role)}));d.tapdClear=false;return d}
 function projectDraftSignature(d){
   d=d||{};
-  return JSON.stringify({id:String(d.id||''),key:String(d.key||'').trim().toUpperCase(),name:String(d.name||'').trim(),description:String(d.description||''),color:String(d.color||'').toLowerCase(),ownerId:Number(d.ownerId)||0,workflowId:String(d.workflowId||''),defaultRepositoryId:String(d.defaultRepositoryId||''),businessDomainId:String(d.businessDomainId||''),tapdWorkspaceId:String(d.tapdWorkspaceId||'').trim(),tapdIterationId:String(d.tapdIterationId||'').trim(),tapdClear:!!d.tapdClear,members:(d.members||[]).map(m=>[Number(m.userId)||0,projectMemberRole(m.role)])});
+  return JSON.stringify({id:String(d.id||''),key:String(d.key||'').trim().toUpperCase(),name:String(d.name||'').trim(),description:String(d.description||''),color:String(d.color||'').toLowerCase(),ownerId:Number(d.ownerId)||0,workflowId:String(d.workflowId||''),defaultRepositoryId:String(d.defaultRepositoryId||''),hideTemplateCatalogItems:!!d.hideTemplateCatalogItems,businessDomainId:String(d.businessDomainId||''),tapdWorkspaceId:String(d.tapdWorkspaceId||'').trim(),tapdIterationId:String(d.tapdIterationId||'').trim(),tapdClear:!!d.tapdClear,members:(d.members||[]).map(m=>[Number(m.userId)||0,projectMemberRole(m.role)])});
 }
 function projectDraftDirty(draft,base){return !!draft&&!!base&&projectDraftSignature(draft)!==projectDraftSignature(base)}
 function projectAdminDirty(){return !!state.projectAdminDetailId&&state.projectDraftFor===state.projectAdminDetailId&&projectDraftDirty(state.projectDraft,state.projectDraftBase)}
@@ -269,6 +269,7 @@ function projectAdminFormHTML(d,ctx){
     </div>`)+paSection('默认设置','新建需求时自动带上的流程与仓库。',`<div class="pa-rows">
       ${creating&&!Number(state.currentUser?.id)?paRow('项目 Owner','项目的默认责任人，创建后可在「项目成员」中调整。',userCombobox('ownerId',d.ownerId,'请选择项目 Owner'),{required:true}):''}
       ${paRow('默认 LOOP','用于新需求的默认流程；已关联 LOOP 的需求保留原绑定。',projectDefaultSOPField(d),{required:true})}
+      ${paRow(lfT('流程和角色列表','Workflow and role lists'),lfT('隐藏内置流程、本项目的模板副本，以及其他在用流程未引用的模板角色。','Hide built-in workflows, their project copies and template roles unused by other active workflows.'),`<label><input type="checkbox" name="hideTemplateCatalogItems" ${d.hideTemplateCatalogItems?'checked':''}> ${lfT('隐藏模板项','Hide template items')}</label>`)}
       ${paRow('默认代码仓库',repoDesc,`<select name="defaultRepositoryId" class="select" ${repos.length?'':'disabled'}><option value="">暂未绑定</option>${repoOptions}</select>`)}
     </div>`);
   const configured=!!(saved?.tapdWorkspaceId||saved?.tapdIterationId);
@@ -366,6 +367,7 @@ function captureProjectAdminForm(){
   ['name','description','color','workflowId','defaultRepositoryId','tapdWorkspaceId','tapdIterationId','key'].forEach(n=>{if(el[n])d[n]=el[n].value});
   if(state.projectAdminDetailId==='new'&&el.id)d.id=el.id.value.trim();
   if(el.tapdClear)d.tapdClear=!!el.tapdClear.checked;
+  if(el.hideTemplateCatalogItems)d.hideTemplateCatalogItems=el.hideTemplateCatalogItems.checked;
   if(el.ownerId){
     d.ownerId=Number(el.ownerId.value)||0;
     d.members=[...form.querySelectorAll('[data-member-row]')].map(row=>({userId:Number(row.querySelector('input[type="hidden"]')?.value)||0,role:projectMemberRole(row.querySelector('[data-m="role"]')?.value)}));
@@ -400,6 +402,9 @@ function onProjectAdminInput(e){
   if(t.matches?.('[data-pa-color-custom]')){setProjectAdminColor(t.value);return}
   t.classList?.remove('bad');t.closest?.('[data-user-combobox]')?.querySelector('[data-user-combobox-trigger]')?.classList.remove('bad');
   captureProjectAdminForm();
+  if(t.name==='hideTemplateCatalogItems'){
+    for(const option of form.elements.workflowId.querySelectorAll('[data-template-workflow]'))option.hidden=t.checked;
+  }
   if(t.name==='name')syncProjectIdentity();
   if(t.name==='key'||t.name==='id')syncProjectIdentity();
   const panel=t.closest?.('[data-pa-panel]');
@@ -784,7 +789,9 @@ function projectDefaultSOPField(project){
   const missing=current&&!choices.some(w=>w.id===current);
   const options=choices.map(w=>{
     const name=workflowDisplayName(w);
-    return `<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''} data-i18n-skip>${w.generic?lfT('通用 · ','General · '):''}${escapeHTML(name)}</option>`;
+    const template=isTemplateWorkflowForProject(w,project.id);
+    const visibility=template?(project.hideTemplateCatalogItems?'data-template-workflow hidden':'data-template-workflow'):'';
+    return `<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''} ${visibility} data-i18n-skip>${w.generic?lfT('通用 · ','General · '):''}${escapeHTML(name)}</option>`;
   }).join('');
   return `<select name="workflowId" class="select" required><option value="">请选择默认 LOOP</option>${missing?`<option value="${escapeHTML(current)}" selected disabled>已失效：${escapeHTML(current)}（请重新选择）</option>`:''}${options}</select>`;
 }
