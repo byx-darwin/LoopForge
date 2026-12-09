@@ -755,7 +755,7 @@ function bindWaitingActions(root){
 }
 function approvalItems(){
   const waiting=scopedRuns((state.data.runs||[]).filter(r=>{
-    if(r.status!=='waiting')return false;
+    if(!runNeedsHumanDecision(r))return false;
     // Workspaces and retired groups never request LOOP approval.
     if(r.kind==='workspace'||r.workflowSnapshot?.collaborationMode==='group')return false;
     // 基线对齐不再等人确认：不进「待我确认」，由引擎自动合入。
@@ -771,6 +771,10 @@ function approvalItems(){
     if(approvers?.userIds?.length||approvers?.roles?.length)return approversAllow(approvers,r,uid);
     const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid;
   });
+}
+function runNeedsHumanDecision(run){
+  if(run.status!=='waiting'||run.cancelRequested)return false;
+  return run.pauseRequested||Object.values(run.nodes||{}).some(node=>node?.status==='waiting_approval');
 }
 // /api/bootstrap 不带 runs，首屏单独拉一次，否则徽标要等进了「待我确认」才出现。
 async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=runs;updateApprovalBadge()}}catch{}}
@@ -966,7 +970,7 @@ async function renderApprovals(background=false){
       }
     }catch(e){}
     return summary;
-  }))).filter(r=>r.status==='waiting');
+  }))).filter(runNeedsHumanDecision);
   $('#approvalLiveState').classList.toggle('active',items.length>0);
   const updated=$('#approvalLiveState [data-updated]');if(updated)updated.textContent=`更新于 ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`;
   updateApprovalBadge();
