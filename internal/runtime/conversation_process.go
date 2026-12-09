@@ -767,6 +767,12 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		}
 		command.Argv[0] = binary
 	}
+	if _, docker := unwrapSandbox(sb).(*dockerSandbox); command.Provider == AgentCLIOpenCode && !docker {
+		version := hostConversationOpenCodeVersion(procCtx, sb, command.Argv[0])
+		if err := checkConversationOpenCodeVersion(root, version); err != nil {
+			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
+		}
+	}
 	cliBinary := command.Argv[0]
 	bindSandbox := sb
 	bindWorkspace := filepath.Join(root, "ws")

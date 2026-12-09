@@ -460,7 +460,7 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	if err != nil || cliPath != "" {
 		return command, cliPath, err
 	}
-	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace")
+	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace", "")
 	if err != nil {
 		return command, "", err
 	}

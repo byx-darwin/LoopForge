@@ -165,7 +165,11 @@ func ensureConversationCLI(ctx context.Context, sandbox Sandbox, provider, home 
 	}
 	s.execGate.RLock()
 	defer s.execGate.RUnlock()
-	return s.ensureDockerCLI(ctx, provider, home)
+	openCodeRoot := ""
+	if provider == AgentCLIOpenCode {
+		openCodeRoot = filepath.Dir(home)
+	}
+	return s.ensureDockerCLI(ctx, provider, home, openCodeRoot)
 }
 
 const dockerCLISharedPath = "/opt/loopforge/conversation-cli/bin:/opt/loopforge/conversation-cli/.local/bin"
@@ -178,7 +182,7 @@ printf '%s\n' "$cli_path"
 
 // ensureDockerCLI prepares a provider in an existing container. LOOP and chat
 // callers hold the execution gate so preparation cannot race recreation.
-func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home string) (string, error) {
+func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home, openCodeRoot string) (string, error) {
 	binary := conversationBinary(provider)
 	setup, err := dockerCLISetup(provider, binary)
 	if err != nil {
@@ -220,6 +224,30 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 	// The root login shell may see a private copy the task cannot execute.
 	taskArgs := append(append([]string{"exec", "--workdir", "/"}, toolchain...), s.name, "sh", "-lc")
 	taskPathSetup := dockerCLISharedPathSetup + toolchainPathSetup
+	setupArgs := []string{"exec", "--user", "0:0", "--workdir", "/"}
+	// Carry the sandbox's configured network settings into preparation.
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+		if value, ok := s.profile.Environment[key]; ok {
+			setupArgs = append(setupArgs, "-e", key+"="+value)
+		}
+	}
+	setupArgs = append(append(setupArgs, toolchain...), s.name, "sh", "-lc")
+	runSetup := func(mode string) error {
+		args := append(setupArgs, setup, "loopforge-cli-setup", ids[0], ids[1], home, mode)
+		output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("准备 %s 原生CLI失败（工作区镜像需支持 Node.js/npm 和 Python3）：%w: %s", provider, err, conversationSetupOutput(output))
+		}
+		return nil
+	}
+	if openCodeRoot != "" {
+		// The version probe itself uses Python. Install the prerequisite and
+		// prepare the execution identity before testing any executable.
+		if err := runSetup("reuse"); err != nil {
+			return "", err
+		}
+		return s.prepareConversationOpenCode(ctx, openCodeRoot, setupArgs)
+	}
 	probe, err := exec.CommandContext(ctx, "docker", append(taskArgs, taskPathSetup+dockerCLIProbe, "loopforge-cli-available", binary)...).CombinedOutput()
 	installMode := "reuse"
 	if err != nil {
@@ -239,22 +267,12 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 		}
 	}
 
-	setupArgs := []string{"exec", "--user", "0:0", "--workdir", "/"}
-	// Preparation uses a separate Docker exec as root. Carry the sandbox's
-	// configured network settings into that exec as well as normal CLI turns.
-	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
-		if value, ok := s.profile.Environment[key]; ok {
-			setupArgs = append(setupArgs, "-e", key+"="+value)
-		}
-	}
-	setupArgs = append(append(setupArgs, toolchain...), s.name, "sh", "-lc", setup, "loopforge-cli-setup", ids[0], ids[1], home, installMode)
-	output, err := exec.CommandContext(ctx, "docker", setupArgs...).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("准备 %s 原生CLI失败（工作区镜像需支持 Node.js/npm 和 Python3）：%w: %s", provider, err, conversationSetupOutput(output))
+	if err := runSetup(installMode); err != nil {
+		return "", err
 	}
 	check := taskPathSetup + "python3 -c 'import os,pwd; pwd.getpwuid(os.geteuid())' || exit\n" + dockerCLIProbe
 	checkArgs := append(taskArgs, check, "loopforge-cli-verify", binary)
-	output, err = exec.CommandContext(ctx, "docker", checkArgs...).CombinedOutput()
+	output, err := exec.CommandContext(ctx, "docker", checkArgs...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("验证工作区执行用户可使用 CLI %s 失败：%w: %s", binary, err, conversationSetupOutput(output))
 	}

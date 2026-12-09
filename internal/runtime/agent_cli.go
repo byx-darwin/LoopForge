@@ -138,6 +138,9 @@ type AgentCLIMCPOptions struct {
 	// ReadOnly denies the CLI's own shell, edit and web tools (AI 对话 runs on
 	// the control plane); MCP tools stay available.
 	ReadOnly bool
+	// SessionServerID identifies the platform gateway whose tools OpenCode
+	// must expose directly, so opening a workspace does not require execute.
+	SessionServerID string
 	// SubagentBlockedTools are session tools reserved for the main agent.
 	SubagentBlockedTools []string
 }
@@ -169,7 +172,11 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 		headers := entry["headers"]
 		switch {
 		case kind == AgentCLIOpenCode && (url != "" || command != ""):
-			servers[id] = openCodeMCPServer(entry)
+			server := openCodeMCPServer(entry)
+			if id == options.SessionServerID {
+				server["codemode"] = false
+			}
+			servers[id] = server
 		case kind == AgentCLIZCode && (url != "" || command != ""):
 			servers[id] = zcodeMCPServer(entry)
 		case kind == AgentCLIDeepSeek && (url != "" || command != ""):

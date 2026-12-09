@@ -34,7 +34,7 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 		entries[id] = entry
 	}
 	if err := runtime.WriteAgentCLIMCPConfig(kind, runtime.AgentCLIHome{Base: o.Root, Rel: "home"}, entries, runtime.AgentCLIMCPOptions{
-		ReadOnly: !o.Workspace, SubagentBlockedTools: subagentBlockedTools,
+		ReadOnly: !o.Workspace, SessionServerID: agentToolSessionMCPServerID, SubagentBlockedTools: subagentBlockedTools,
 	}); err != nil {
 		return assistantCLIInvocation{}, err
 	}

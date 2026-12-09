@@ -40,22 +40,24 @@ func normalizeJSON(t *testing.T, value any) any {
 func TestWriteAgentCLIMCPConfigOpenCodeServers(t *testing.T) {
 	home := t.TempDir()
 	entries := map[string]any{
-		"http":      map[string]any{"type": "http", "url": "http://127.0.0.1:1/mcp", "headers": map[string]any{"Authorization": "Bearer x"}},
-		"http-bare": map[string]any{"url": "http://127.0.0.1:2/mcp"},
-		"stdio-str": map[string]any{"command": "node", "args": []string{"a.js", "--flag"}, "env": map[string]any{"K": "V"}, "cwd": "/w"},
-		"stdio-any": map[string]any{"command": "py", "args": []any{"b.py"}},
-		"empty":     map[string]any{},
-		"invalid":   "not-a-map",
+		"agentflow_session": map[string]any{"url": "http://127.0.0.1:3/mcp"},
+		"http":              map[string]any{"type": "http", "url": "http://127.0.0.1:1/mcp", "headers": map[string]any{"Authorization": "Bearer x"}},
+		"http-bare":         map[string]any{"url": "http://127.0.0.1:2/mcp"},
+		"stdio-str":         map[string]any{"command": "node", "args": []string{"a.js", "--flag"}, "env": map[string]any{"K": "V"}, "cwd": "/w"},
+		"stdio-any":         map[string]any{"command": "py", "args": []any{"b.py"}},
+		"empty":             map[string]any{},
+		"invalid":           "not-a-map",
 	}
-	if err := WriteAgentCLIMCPConfig(AgentCLIOpenCode, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{}); err != nil {
+	if err := WriteAgentCLIMCPConfig(AgentCLIOpenCode, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{SessionServerID: "agentflow_session"}); err != nil {
 		t.Fatal(err)
 	}
 	got := readAgentCLIMCPDoc(t, home, ".config/opencode/opencode.json").(map[string]any)["mcp"]
 	want := normalizeJSON(t, map[string]any{
-		"http":      map[string]any{"type": "remote", "url": "http://127.0.0.1:1/mcp", "enabled": true, "timeout": 600000, "headers": map[string]any{"Authorization": "Bearer x"}},
-		"http-bare": map[string]any{"type": "remote", "url": "http://127.0.0.1:2/mcp", "enabled": true, "timeout": 600000},
-		"stdio-str": map[string]any{"type": "local", "command": []any{"node", "a.js", "--flag"}, "enabled": true, "timeout": 600000, "environment": map[string]any{"K": "V"}},
-		"stdio-any": map[string]any{"type": "local", "command": []any{"py", "b.py"}, "enabled": true, "timeout": 600000},
+		"agentflow_session": map[string]any{"type": "remote", "url": "http://127.0.0.1:3/mcp", "enabled": true, "timeout": 600000, "codemode": false},
+		"http":              map[string]any{"type": "remote", "url": "http://127.0.0.1:1/mcp", "enabled": true, "timeout": 600000, "headers": map[string]any{"Authorization": "Bearer x"}},
+		"http-bare":         map[string]any{"type": "remote", "url": "http://127.0.0.1:2/mcp", "enabled": true, "timeout": 600000},
+		"stdio-str":         map[string]any{"type": "local", "command": []any{"node", "a.js", "--flag"}, "enabled": true, "timeout": 600000, "environment": map[string]any{"K": "V"}},
+		"stdio-any":         map[string]any{"type": "local", "command": []any{"py", "b.py"}, "enabled": true, "timeout": 600000},
 	})
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("opencode mcp:\n got %v\nwant %v", got, want)
