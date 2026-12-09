@@ -326,3 +326,11 @@ func TestMRCIDeliveryGateValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMRCIChangedWritebackReturnsToInventory(t *testing.T) {
+	r := domain.RepositoryMRCI{IID: 1, HeadSHA: "pinned", BaseSHA: "stale", Writeback: "pending", Evidence: &domain.MRCIEvidence{}}
+	e := &Engine{WriteMRCI: func(context.Context, domain.MRCIQuery, domain.MRCIEvidence) error { return domain.ErrMRCIChanged }}
+	if e.writeCIRepository(context.Background(), domain.Run{}, &r, "") || r.Writeback != "" || r.BaseSHA != "" || r.Evidence != nil || r.IID != 1 || r.State != "pending" {
+		t.Fatalf("%+v", r)
+	}
+}

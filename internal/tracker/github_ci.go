@@ -57,7 +57,7 @@ func (g *githubClient) ciPull(ctx context.Context, q domain.MRCIQuery) (ciPull, 
 		return p, err
 	}
 	if p.Number != q.IID || p.State != "open" || !strings.EqualFold(p.Head.Repo.FullName, g.path) || !strings.EqualFold(p.Base.Repo.FullName, g.path) || p.Head.Ref != q.SourceBranch || p.Base.Ref != q.TargetBranch || !fullCommit.MatchString(p.Head.SHA) || !fullCommit.MatchString(p.Base.SHA) || (q.HeadSHA != "" && q.HeadSHA != p.Head.SHA) {
-		return p, errors.New("open GitHub PR does not match the delivery repository, branches, and head")
+		return p, fmt.Errorf("%w: open GitHub PR does not match the delivery repository, branches, and head", domain.ErrMRCIChanged)
 	}
 	return p, nil
 }
@@ -155,7 +155,7 @@ func (s *Service) InspectMRCI(ctx context.Context, q domain.MRCIQuery) (e domain
 		return e, err
 	}
 	if now.Head.SHA != p.Head.SHA || now.Base.SHA != p.Base.SHA || now.MergeSHA != p.MergeSHA {
-		return e, errors.New("GitHub PR changed during CI inspection")
+		return e, fmt.Errorf("%w: GitHub PR changed during CI inspection", domain.ErrMRCIChanged)
 	}
 	return e, nil
 }

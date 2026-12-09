@@ -84,11 +84,6 @@ func (e *Engine) RecheckMRCI(runID, nodeID string) error {
 	if !isLiveStatus(r.Status) || r.PauseRequested || r.CancelRequested || n == nil || n.Status != "waiting_ci" || n.MRCI == nil {
 		return errors.New("该节点当前不可重查 CI")
 	}
-	for i := range n.MRCI.Repositories {
-		if n.MRCI.Repositories[i].Writeback == "pending" {
-			n.MRCI.Repositories[i].Writeback = ""
-		}
-	}
 	n.MRCI.PollRetries = 0
 	n.MRCI.Revision++
 	n.MRCI.Blocked, n.MRCI.Confirm = false, true
@@ -223,7 +218,8 @@ func (e *Engine) inspectCIRepository(ctx context.Context, r domain.Run, nodeID, 
 	// Keep the digest for idempotency, but never display a previous commit's
 	// evidence as the verdict of an unreadable or changed MR.
 	row.Writeback, row.Evidence = "", nil
-	if row.BaseSHA == "" || confirm {
+	checkedWork := row.BaseSHA == "" || confirm
+	if checkedWork {
 		work, err := e.ciInventory(ctx, r, nodeID, *row)
 		if err != nil {
 			row.State, row.Detail = "unknown", err.Error()
@@ -270,6 +266,10 @@ func (e *Engine) inspectCIRepository(ctx context.Context, r domain.Run, nodeID, 
 	}
 	ev, err := e.InspectMRCI(ctx, q)
 	if err != nil {
+		if errors.Is(err, domain.ErrMRCIChanged) && !checkedWork {
+			invalidateCIEvidence(row)
+			return
+		}
 		row.State, row.Detail = "unknown", "读取 MR CI 检查失败，请核对提交、凭据与托管平台连接后重查"
 		if !ciSHA(ev.HeadSHA) || !ciSHA(ev.BaseSHA) {
 			return
@@ -281,16 +281,25 @@ func (e *Engine) inspectCIRepository(ctx context.Context, r domain.Run, nodeID, 
 		row.State, row.Detail = "unknown", "当前 MR 身份、分支或提交与本次交付不一致，请重查"
 		return
 	}
-	row.Evidence = &ev
+	ev.State, ev.Summary = ciVerdict(ev, *row)
+	row.State, row.Detail, row.Evidence = ev.State, ev.Summary, &ev
+	if ciEvidenceDigest(ev) != row.WrittenDigest {
+		row.Writeback = "pending"
+	} else {
+		row.Writeback = "written"
+	}
+}
+
+// Apply the frozen policy to evidence already bound to the exact delivery.
+func ciVerdict(ev domain.MRCIEvidence, row domain.RepositoryMRCI) (string, string) {
 	switch ev.State {
 	case "no_ci":
 		if len(row.RequiredChecks) != 0 || strings.TrimSpace(row.NoCIReason) == "" || strings.TrimSpace(ev.PolicySource) == "" || len(ev.Checks) != 0 {
-			row.State, row.Detail = "unknown", "仓库与目标分支未配置适用的无 CI 豁免"
-			ev.State, ev.Summary = row.State, row.Detail
-			break
+			return "unknown", "仓库与目标分支未配置适用的无 CI 豁免"
 		}
-		ev.Summary += "；无 CI 豁免：" + row.NoCIReason
-		row.Detail = ev.Summary
+		return ev.State, ev.Summary + "；无 CI 豁免：" + row.NoCIReason
+	case "failed", "unknown", "pending", "unsupported":
+		return ev.State, ev.Summary
 	case "passed":
 		required := map[string]bool{}
 		for _, check := range ev.Checks {
@@ -298,31 +307,21 @@ func (e *Engine) inspectCIRepository(ctx context.Context, r domain.Run, nodeID, 
 				continue
 			}
 			if check.State != "passed" || check.SHA == "" || (check.SHA != ev.HeadSHA && check.SHA != ev.CandidateSHA) {
-				row.State, row.Detail = "unknown", "必需检查缺少当前提交的通过证据"
-				return
+				return "unknown", "必需检查缺少当前提交的通过证据"
 			}
 			required[check.Name] = true
 		}
 		for _, name := range row.RequiredChecks {
 			if !required[name] {
-				row.State, row.Detail = "unknown", "缺少已配置的必需检查："+name
-				return
+				return "unknown", "缺少已配置的必需检查：" + name
 			}
 		}
 		if len(required) == 0 {
-			row.State, row.Detail = "unknown", "缺少可核验的必需检查"
-			return
+			return "unknown", "缺少可核验的必需检查"
 		}
-	case "failed":
-	case "unknown", "pending", "unsupported":
+		return ev.State, ev.Summary
 	default:
-		row.State, row.Detail = "unknown", "无法识别检查状态"
-		return
-	}
-	if ciEvidenceDigest(ev) != row.WrittenDigest {
-		row.Writeback = "pending"
-	} else {
-		row.Writeback = "written"
+		return "unknown", "无法识别检查状态"
 	}
 }
 
@@ -404,8 +403,24 @@ func (e *Engine) checkNodeMRCI(ctx context.Context, runID string, node domain.Wo
 	})
 }
 
-func (e *Engine) writeCIRepository(ctx context.Context, r domain.Run, row domain.RepositoryMRCI, token string) bool {
-	return ctx.Err() == nil && row.Evidence != nil && e.WriteMRCI != nil && e.WriteMRCI(ctx, ciQuery(r, row, token), *row.Evidence) == nil
+func invalidateCIEvidence(row *domain.RepositoryMRCI) {
+	row.Writeback, row.BaseSHA, row.Evidence = "", "", nil
+	row.State, row.Detail = "pending", "MR 或提交已变化，等待重新核验当前分支"
+}
+
+func (e *Engine) writeCIRepository(ctx context.Context, r domain.Run, row *domain.RepositoryMRCI, token string) bool {
+	if ctx.Err() == nil && row.Evidence != nil && e.WriteMRCI != nil {
+		err := e.WriteMRCI(ctx, ciQuery(r, *row, token), *row.Evidence)
+		if err == nil {
+			return true
+		}
+		if errors.Is(err, domain.ErrMRCIChanged) {
+			invalidateCIEvidence(row)
+			return false
+		}
+	}
+	row.Writeback, row.Detail = "pending", "CI 证据回填失败，将重试回填"
+	return false
 }
 
 func (e *Engine) currentCIWrite(run domain.Run, nodeID string, revision int) bool {
@@ -439,9 +454,8 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 		if !e.currentCIWrite(run, nodeID, ci.Revision) {
 			return "等待回填 CI 证据"
 		}
-		if !e.writeCIRepository(ctx, run, *row, token) {
-			row.Detail = "CI 证据回填失败，将重试回填"
-			writeFailed = true
+		if !e.writeCIRepository(ctx, run, row, token) {
+			writeFailed = writeFailed || row.Writeback == "pending"
 		} else {
 			row.Writeback, row.WrittenDigest, row.Detail = "written", ciEvidenceDigest(*row.Evidence), row.Evidence.Summary
 		}
@@ -453,7 +467,7 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 		}
 		ci.Confirm = true
 		ci.NextCheckAt = time.Time{}
-		return "CI 证据已回填，正在确认各仓库当前状态"
+		return "正在确认回填后的仓库状态"
 	}
 
 	blocked, pending, needsWrite := false, false, false
@@ -501,8 +515,11 @@ func (e *Engine) advanceNodeMRCI(ctx context.Context, run domain.Run, nodeID str
 		if !e.currentCIWrite(run, nodeID, ci.Revision) {
 			return "等待确认 CI 回填"
 		}
-		if !e.writeCIRepository(ctx, run, *row, token) {
-			row.Writeback, row.Detail = "pending", "CI 证据回填失败，将重试回填"
+		if !e.writeCIRepository(ctx, run, row, token) {
+			if row.Writeback == "" {
+				ci.NextCheckAt = time.Time{}
+				return row.Detail
+			}
 			return "CI 证据回填失败，等待重试"
 		}
 	}

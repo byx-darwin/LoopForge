@@ -1,6 +1,12 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrMRCIChanged invalidates a previously pinned source, target or merge candidate.
+var ErrMRCIChanged = errors.New("MR identity or commit changed")
 
 // MRCIQuery binds a live inspection to the delivery PR and its expected
 // branches. RequiredChecks comes from the trusted repository/base policy;

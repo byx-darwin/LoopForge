@@ -84,7 +84,7 @@ func (s *Service) WriteMRCI(ctx context.Context, q domain.MRCIQuery, e domain.MR
 			return "", err
 		}
 		if p.Head.SHA != e.HeadSHA || p.Base.SHA != e.BaseSHA || p.MergeSHA != e.CandidateSHA {
-			return "", errors.New("CI evidence no longer matches current GitHub PR commits")
+			return "", fmt.Errorf("%w: CI evidence no longer matches current GitHub PR commits", domain.ErrMRCIChanged)
 		}
 		return p.Body, nil
 	}
