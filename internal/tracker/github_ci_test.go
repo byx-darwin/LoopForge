@@ -20,7 +20,7 @@ type ciFixture struct {
 	app                                                         int64
 	runAttempt, jobAttempt, patches                             int
 	denied, conflict, pushDuringRead, editBeforePatch, newerRun bool
-	unprotected                                                 bool
+	unprotected, checksDenied                                   bool
 	pullReads                                                   int
 }
 
@@ -100,6 +100,10 @@ func (f *ciFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = enc.Encode(rules)
 	case strings.HasSuffix(p, "/check-runs"):
+		if f.checksDenied {
+			http.Error(w, "Resource not accessible by personal access token", http.StatusForbidden)
+			return
+		}
 		sha := strings.Split(p, "/")[2]
 		runs := []map[string]any{}
 		if sha == f.checkSHA {
@@ -113,8 +117,19 @@ func (f *ciFixture) serve(w http.ResponseWriter, r *http.Request) {
 			statuses = append(statuses, map[string]any{"id": 33, "state": f.commitStatus, "context": "CI"})
 		}
 		_ = enc.Encode(map[string]any{"sha": sha, "statuses": statuses, "total_count": len(statuses)})
-	case p == "/actions/jobs/45":
-		_ = enc.Encode(map[string]any{"id": 45, "name": "CI", "status": f.status, "conclusion": f.conclusion, "head_sha": f.checkSHA, "run_id": 89, "run_attempt": f.jobAttempt, "steps": []map[string]string{{"name": "Verify build", "conclusion": f.conclusion}}})
+	case p == "/actions/jobs/45" || p == "/actions/runs/89/attempts/1/jobs":
+		job := map[string]any{"id": 45, "name": "CI", "status": f.status, "conclusion": f.conclusion, "head_sha": f.checkSHA, "run_id": 89, "run_attempt": f.jobAttempt, "steps": []map[string]string{{"name": "Verify build", "conclusion": f.conclusion}}}
+		if p == "/actions/jobs/45" {
+			_ = enc.Encode(job)
+		} else {
+			_ = enc.Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{job}})
+		}
+	case p == "/actions/runs":
+		runs := []map[string]any{}
+		if r.URL.Query().Get("head_sha") == f.checkSHA {
+			runs = append(runs, map[string]any{"id": 89, "run_number": 2, "workflow_id": 77, "head_sha": f.checkSHA, "head_branch": "feat", "run_attempt": f.runAttempt, "event": f.event, "status": f.latestStatus, "repository": map[string]string{"full_name": "o/r"}, "pull_requests": []map[string]any{{"number": 4, "head": ref("feat", f.head, "o/r"), "base": ref("main", f.base, "o/r")}}})
+		}
+		_ = enc.Encode(map[string]any{"total_count": len(runs), "workflow_runs": runs})
 	case p == "/actions/runs/89":
 		_ = enc.Encode(map[string]any{"id": 89, "run_number": 2, "workflow_id": 77, "head_sha": f.checkSHA, "head_branch": "feat", "run_attempt": f.runAttempt, "event": f.event, "status": "completed", "repository": map[string]string{"full_name": "o/r"}, "pull_requests": []map[string]any{{"number": 4, "head": ref("feat", f.head, "o/r"), "base": ref("main", f.base, "o/r")}}})
 	case p == "/actions/workflows/77/runs":
@@ -185,12 +200,13 @@ func TestMRCIInspectsBoundChecksAndPolicies(t *testing.T) {
 func TestMRCIGitHubRulesetPlanRestriction(t *testing.T) {
 	const planRestriction = "Upgrade to GitHub Pro or make this repository public to enable this feature."
 	for _, tc := range []struct {
-		name, message, branchCheck, state             string
-		configured, stale, push, unprotected, wantErr bool
+		name, message, branchCheck, state                    string
+		configured, stale, newer, push, unprotected, wantErr bool
 	}{
 		{name: "explicit checks", message: planRestriction, configured: true, state: "passed"},
 		{name: "missing configured evidence", message: planRestriction, configured: true, stale: true, state: "pending"},
-		{name: "push is not PR evidence", message: planRestriction, configured: true, push: true, state: "unknown"},
+		{name: "a newer invocation supersedes old green evidence", message: planRestriction, configured: true, newer: true, state: "pending"},
+		{name: "push is not PR evidence", message: planRestriction, configured: true, push: true, state: "unknown", wantErr: true},
 		{name: "no explicit checks", message: planRestriction, state: "unknown", wantErr: true},
 		{name: "protected branch", message: planRestriction, branchCheck: "other", configured: true, state: "unknown", wantErr: true},
 		{name: "contradictory protection", message: planRestriction, branchCheck: "other", configured: true, unprotected: true, state: "unknown", wantErr: true},
@@ -199,6 +215,8 @@ func TestMRCIGitHubRulesetPlanRestriction(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s, q := newCIFixture(t)
 			f.rulesForbidden, f.branchCheck, f.unprotected = tc.message, tc.branchCheck, tc.unprotected
+			f.checksDenied = true
+			f.newerRun = tc.newer
 			if !tc.configured {
 				q.RequiredChecks = nil
 			}

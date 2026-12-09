@@ -114,13 +114,20 @@ func (s *Service) InspectMRCI(ctx context.Context, q domain.MRCIQuery) (e domain
 		return e, err
 	}
 	e.PolicySource = policy.source
-	observed := []ciObservation{}
-	for _, sha := range shas {
-		list, err := g.ciObservations(ctx, sha)
+	var observed []ciObservation
+	if policy.pullRequestOnly {
+		observed, err = g.ciPRActionObservations(ctx, p, shas)
 		if err != nil {
 			return e, err
 		}
-		observed = append(observed, list...)
+	} else {
+		for _, sha := range shas {
+			list, err := g.ciObservations(ctx, sha)
+			if err != nil {
+				return e, err
+			}
+			observed = append(observed, list...)
+		}
 	}
 	attempts := ciAttempts{runs: make(map[int64]ciActionRun), latest: make(map[string]ciActionRun)}
 	for _, rule := range policy.required {
