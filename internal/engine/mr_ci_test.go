@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -285,6 +286,59 @@ func TestMRCIPolicySnapshotIsTrustedAndBranchScoped(t *testing.T) {
 	e.freezeMRCIPolicies(wf, repos, "p")
 	if repos[0].MRCIPolicy != nil {
 		t.Fatal("main's policy leaked into release")
+	}
+}
+
+func TestMRCIRecheckAdoptsOnlyNewRequiredChecksForMatchingDelivery(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := New(s, runtime.NewManager(t.TempDir()))
+	e.ConfigureExecution("api", "host", time.Minute, false)
+	if err := s.PutProject(domain.Project{ID: "p", Name: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	const remote = "github:acme/r"
+	if err := s.PutRepository(domain.Repository{ID: "r", Name: "r", ProjectID: "p", Provider: "github", GongfengProjectID: remote, DefaultBranch: "main", MRCIPolicies: map[string]domain.MRBranchCIPolicy{
+		"main": {RequiredChecks: []string{"build", "msrv"}}, "dev": {NoCIReason: "configured later"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, project, target, rowSource string
+		frozen                           *domain.MRBranchCIPolicy
+		want                             []string
+	}{
+		{name: "existing run", project: "p", target: "main", rowSource: "work", want: []string{"build", "msrv"}},
+		{name: "frozen checks", project: "p", target: "main", rowSource: "work", frozen: &domain.MRBranchCIPolicy{RequiredChecks: []string{"lint"}}, want: []string{"lint"}},
+		{name: "missing repository project", project: "other", target: "main", rowSource: "work"},
+		{name: "wrong source", project: "p", target: "main", rowSource: "other"},
+		{name: "new exemption", project: "p", target: "dev", rowSource: "work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := domain.Run{ID: "recheck-" + tc.name, Status: "waiting",
+				ExecutionContext: domain.TelemetryContext{ProjectID: tc.project},
+				Repositories:     []domain.RepositoryContext{{RepositoryID: "r", GongfengProjectID: remote, WorkBranch: "work", BaseBranch: tc.target, MRCIPolicy: tc.frozen}},
+			}
+			ci := e.newNodeMRCI(r, "")
+			ci.Blocked, ci.Revision = true, 3
+			ci.Repositories[0].SourceBranch = tc.rowSource
+			r.Nodes = map[string]*domain.NodeRun{"mr": {NodeID: "mr", Status: "waiting_ci", Attempt: 2, MRCI: ci}}
+			if err := s.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.RecheckMRCI(r.ID, "mr"); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := s.RunState(r.ID)
+			n := got.Nodes["mr"]
+			row := n.MRCI.Repositories[0]
+			if !slices.Equal(row.RequiredChecks, tc.want) || row.NoCIReason != "" || n.Attempt != 2 || n.MRCI.Revision != 4 {
+				t.Fatalf("node=%+v, row=%+v", n, row)
+			}
+		})
 	}
 }
 

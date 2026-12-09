@@ -109,14 +109,11 @@ func (s *Service) InspectMRCI(ctx context.Context, q domain.MRCIQuery) (e domain
 		e.CandidateSHA = merge.SHA
 		shas = append(shas, merge.SHA)
 	}
-	required, err := g.ciRequirements(ctx, p, q.RequiredChecks)
+	policy, err := g.ciRequirements(ctx, p, q.RequiredChecks)
 	if err != nil {
 		return e, err
 	}
-	e.PolicySource = "GitHub branch protection and rulesets"
-	if len(q.RequiredChecks) > 0 {
-		e.PolicySource += " + LoopForge repository/base policy"
-	}
+	e.PolicySource = policy.source
 	observed := []ciObservation{}
 	for _, sha := range shas {
 		list, err := g.ciObservations(ctx, sha)
@@ -126,13 +123,13 @@ func (s *Service) InspectMRCI(ctx context.Context, q domain.MRCIQuery) (e domain
 		observed = append(observed, list...)
 	}
 	attempts := ciAttempts{runs: make(map[int64]ciActionRun), latest: make(map[string]ciActionRun)}
-	for _, rule := range required {
+	for _, rule := range policy.required {
 		count := 0
 		for _, o := range observed {
 			if rule.Name != o.Name || (rule.AppID > 0 && rule.AppID != o.AppID) {
 				continue
 			}
-			item, err := g.ciCheck(ctx, p, o, attempts)
+			item, err := g.ciCheck(ctx, p, o, attempts, policy.pullRequestOnly)
 			if err != nil {
 				return e, err
 			}

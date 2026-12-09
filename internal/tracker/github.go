@@ -93,6 +93,15 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 	return g.requestContext(context.Background(), method, suffix, input, output)
 }
 
+type githubHTTPError struct {
+	status  int
+	message string
+}
+
+func (e *githubHTTPError) Error() string {
+	return fmt.Sprintf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", e.status)
+}
+
 func (g *githubClient) requestContext(ctx context.Context, method, suffix string, input, output any) error {
 	var body io.Reader
 	if input != nil {
@@ -118,7 +127,16 @@ func (g *githubClient) requestContext(ctx context.Context, method, suffix string
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", res.StatusCode)
+		e := &githubHTTPError{status: res.StatusCode}
+		if e.status == http.StatusForbidden {
+			var body struct {
+				Message string
+			}
+			if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&body); err == nil {
+				e.message = body.Message
+			}
+		}
+		return e
 	}
 	if output == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<20))

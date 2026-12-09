@@ -42,17 +42,21 @@ func (e *Engine) freezeMRCIPolicies(wf domain.WorkflowDefinition, repositories [
 	for i := range repositories {
 		rc := &repositories[i]
 		rc.MRCIPolicy = nil
-		if !enabled {
-			continue
-		}
-		item, ok := e.repo.Repository(rc.RepositoryID)
-		if !ok || item.ProjectID != projectID || item.GongfengProjectID != rc.GongfengProjectID {
-			continue
-		}
-		if policy, ok := item.MRCIPolicies[repositoryBaseBranch(*rc)]; ok {
-			rc.MRCIPolicy = &policy
+		if enabled {
+			rc.MRCIPolicy = e.repositoryMRCIPolicy(*rc, projectID)
 		}
 	}
+}
+
+func (e *Engine) repositoryMRCIPolicy(rc domain.RepositoryContext, projectID string) *domain.MRBranchCIPolicy {
+	item, ok := e.repo.Repository(rc.RepositoryID)
+	if !ok || item.ProjectID != projectID || item.GongfengProjectID != rc.GongfengProjectID {
+		return nil
+	}
+	if policy, ok := item.MRCIPolicies[repositoryBaseBranch(rc)]; ok {
+		return &policy
+	}
+	return nil
 }
 
 func (e *Engine) newNodeMRCI(r domain.Run, manual string) *domain.NodeMRCI {
@@ -83,6 +87,23 @@ func (e *Engine) RecheckMRCI(runID, nodeID string) error {
 	n := r.Nodes[nodeID]
 	if !isLiveStatus(r.Status) || r.PauseRequested || r.CancelRequested || n == nil || n.Status != "waiting_ci" || n.MRCI == nil {
 		return errors.New("该节点当前不可重查 CI")
+	}
+	// A manual recheck may add required checks to an already waiting gate
+	// that started with no policy. It cannot replace checks or add exemptions.
+	for i := range n.MRCI.Repositories {
+		row := &n.MRCI.Repositories[i]
+		if len(row.RequiredChecks) > 0 || row.NoCIReason != "" {
+			continue
+		}
+		rc := ciRepositoryContext(r, *row)
+		if rc == nil || rc.ReadOnly || rc.AlignOnly || rc.MRCIPolicy != nil {
+			continue
+		}
+		if policy := e.repositoryMRCIPolicy(*rc, r.ExecutionContext.ProjectID); policy != nil && policy.NoCIReason == "" && len(policy.RequiredChecks) > 0 {
+			row.RequiredChecks = policy.RequiredChecks
+			row.State, row.Detail = "pending", "已补充仓库必需检查，等待重新核验"
+			row.Evidence, row.Writeback = nil, ""
+		}
 	}
 	n.MRCI.PollRetries = 0
 	n.MRCI.Revision++
@@ -139,14 +160,17 @@ git merge-base --is-ancestor HEAD "${head:-$base}" || git merge-base --is-ancest
 printf '%s %s %s\n' "${head:--}" "$base" "$ahead"`, executionTarget{Scope: domain.ExecutionScopeRepositories, Repository: &rc})
 }
 
-func (e *Engine) ciInventory(ctx context.Context, r domain.Run, nodeID string, row domain.RepositoryMRCI) (ciWork, error) {
-	var rc *domain.RepositoryContext
+func ciRepositoryContext(r domain.Run, row domain.RepositoryMRCI) *domain.RepositoryContext {
 	for _, c := range r.RepositoryContexts() {
 		if c.RepositoryID == row.RepositoryID && c.GongfengProjectID == row.Project && writableWorkBranch(c) == row.SourceBranch && repositoryBaseBranch(c) == row.TargetBranch {
-			rc = &c
-			break
+			return &c
 		}
 	}
+	return nil
+}
+
+func (e *Engine) ciInventory(ctx context.Context, r domain.Run, nodeID string, row domain.RepositoryMRCI) (ciWork, error) {
+	rc := ciRepositoryContext(r, row)
 	if rc == nil || rc.CloneURL == "" || row.SourceBranch == "" || row.TargetBranch == "" || row.SourceBranch == row.TargetBranch {
 		return ciWork{}, errors.New("仓库缺少可核验的远端或独立工作分支")
 	}

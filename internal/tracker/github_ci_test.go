@@ -15,10 +15,12 @@ type ciFixture struct {
 	latestStatus                                                string
 	head, base, merge, mergeParent                              string
 	fork, rule, branchCheck, checkSHA                           string
+	rulesForbidden                                              string
 	status, conclusion, commitStatus, body, event               string
 	app                                                         int64
 	runAttempt, jobAttempt, patches                             int
 	denied, conflict, pushDuringRead, editBeforePatch, newerRun bool
+	unprotected                                                 bool
 	pullReads                                                   int
 }
 
@@ -81,8 +83,13 @@ func (f *ciFixture) serve(w http.ResponseWriter, r *http.Request) {
 			contexts = append(contexts, f.branchCheck)
 			checks = append(checks, map[string]any{"context": f.branchCheck, "app_id": nil})
 		}
-		_ = enc.Encode(map[string]any{"name": "main", "commit": map[string]string{"sha": f.base}, "protected": f.branchCheck != "", "protection": map[string]any{"required_status_checks": map[string]any{"enforcement_level": "off", "checks": checks, "contexts": contexts}}})
+		_ = enc.Encode(map[string]any{"name": "main", "commit": map[string]string{"sha": f.base}, "protected": f.branchCheck != "" && !f.unprotected, "protection": map[string]any{"required_status_checks": map[string]any{"enforcement_level": "off", "checks": checks, "contexts": contexts}}})
 	case p == "/rules/branches/main":
+		if f.rulesForbidden != "" {
+			w.WriteHeader(http.StatusForbidden)
+			_ = enc.Encode(map[string]string{"message": f.rulesForbidden})
+			return
+		}
 		if f.denied {
 			http.Error(w, "not permitted", 403)
 			return
@@ -109,7 +116,7 @@ func (f *ciFixture) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/actions/jobs/45":
 		_ = enc.Encode(map[string]any{"id": 45, "name": "CI", "status": f.status, "conclusion": f.conclusion, "head_sha": f.checkSHA, "run_id": 89, "run_attempt": f.jobAttempt, "steps": []map[string]string{{"name": "Verify build", "conclusion": f.conclusion}}})
 	case p == "/actions/runs/89":
-		_ = enc.Encode(map[string]any{"id": 89, "run_number": 2, "workflow_id": 77, "head_sha": f.checkSHA, "run_attempt": f.runAttempt, "event": f.event, "status": "completed", "repository": map[string]string{"full_name": "o/r"}, "pull_requests": []map[string]any{{"number": 4, "head": ref("feat", f.head, "o/r"), "base": ref("main", f.base, "o/r")}}})
+		_ = enc.Encode(map[string]any{"id": 89, "run_number": 2, "workflow_id": 77, "head_sha": f.checkSHA, "head_branch": "feat", "run_attempt": f.runAttempt, "event": f.event, "status": "completed", "repository": map[string]string{"full_name": "o/r"}, "pull_requests": []map[string]any{{"number": 4, "head": ref("feat", f.head, "o/r"), "base": ref("main", f.base, "o/r")}}})
 	case p == "/actions/workflows/77/runs":
 		runs := []map[string]any{{"id": 89, "workflow_id": 77, "status": f.latestStatus, "run_number": 2, "run_attempt": f.runAttempt, "head_sha": f.checkSHA, "event": f.event, "head_branch": "feat", "pull_requests": []map[string]any{{"number": 4}}}}
 		if f.newerRun {
@@ -170,6 +177,43 @@ func TestMRCIInspectsBoundChecksAndPolicies(t *testing.T) {
 			}
 			if tc.name == "failed step" && (len(e.Checks) != 1 || !strings.Contains(e.Checks[0].Detail, "Verify build") || e.Checks[0].Attempt != 1 || e.Checks[0].URL != "https://github.com/o/r/actions/runs/89/job/45") {
 				t.Fatalf("missing failure evidence: %+v", e.Checks)
+			}
+		})
+	}
+}
+
+func TestMRCIGitHubRulesetPlanRestriction(t *testing.T) {
+	const planRestriction = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+	for _, tc := range []struct {
+		name, message, branchCheck, state             string
+		configured, stale, push, unprotected, wantErr bool
+	}{
+		{name: "explicit checks", message: planRestriction, configured: true, state: "passed"},
+		{name: "missing configured evidence", message: planRestriction, configured: true, stale: true, state: "pending"},
+		{name: "push is not PR evidence", message: planRestriction, configured: true, push: true, state: "unknown"},
+		{name: "no explicit checks", message: planRestriction, state: "unknown", wantErr: true},
+		{name: "protected branch", message: planRestriction, branchCheck: "other", configured: true, state: "unknown", wantErr: true},
+		{name: "contradictory protection", message: planRestriction, branchCheck: "other", configured: true, unprotected: true, state: "unknown", wantErr: true},
+		{name: "permission denied", message: "Resource not accessible by personal access token", configured: true, state: "unknown", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, q := newCIFixture(t)
+			f.rulesForbidden, f.branchCheck, f.unprotected = tc.message, tc.branchCheck, tc.unprotected
+			if !tc.configured {
+				q.RequiredChecks = nil
+			}
+			if tc.stale {
+				f.checkSHA = strings.Repeat("d", 40)
+			}
+			if tc.push {
+				f.event = "push"
+			}
+			e, err := s.InspectMRCI(t.Context(), q)
+			if e.State != tc.state || (err != nil) != tc.wantErr {
+				t.Fatalf("state = %s, evidence = %+v, err = %v", e.State, e, err)
+			}
+			if !tc.wantErr && !strings.Contains(e.PolicySource, "rulesets unavailable") {
+				t.Fatalf("policy source does not identify fallback: %q", e.PolicySource)
 			}
 		})
 	}

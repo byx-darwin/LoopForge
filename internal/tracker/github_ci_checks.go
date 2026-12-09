@@ -186,7 +186,7 @@ func (g *githubClient) latestCIWorkflow(ctx context.Context, p ciPull, run ciAct
 	return latest, errors.New("incomplete workflow run list")
 }
 
-func (g *githubClient) ciCheck(ctx context.Context, p ciPull, o ciObservation, attempts ciAttempts) (domain.MRCICheck, error) {
+func (g *githubClient) ciCheck(ctx context.Context, p ciPull, o ciObservation, attempts ciAttempts, pullRequestOnly bool) (domain.MRCICheck, error) {
 	c := domain.MRCICheck{Name: o.Name, State: o.State, SHA: o.SHA, URL: o.URL, Detail: o.Conclusion}
 	if o.AppID != actionsAppID {
 		return c, nil
@@ -234,6 +234,11 @@ func (g *githubClient) ciCheck(ctx context.Context, p ciPull, o ciObservation, a
 			return c, nil
 		}
 	case "push", "workflow_dispatch":
+		if pullRequestOnly {
+			c.State = "unknown"
+			c.Detail = "This CI policy requires a workflow run for the current PR"
+			return c, nil
+		}
 		if run.HeadBranch != p.Head.Ref || run.SHA != p.Head.SHA {
 			c.State = "unknown"
 			c.Detail = "Workflow run does not match the delivery source branch"
