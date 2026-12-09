@@ -195,3 +195,40 @@ func TestRunViewKeepsUndeliveredChangesWarning(t *testing.T) {
 		t.Fatalf("RunView events = %+v, want only the undelivered-changes warning", view.Events)
 	}
 }
+
+func TestRunSummariesKeepPendingMergeApproval(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	merge := &domain.NodeMRCI{
+		ManualGate: domain.MRCIMergeApprovalGate, Revision: 7,
+		Repositories: []domain.RepositoryMRCI{{
+			RepositoryID: "wearbase", Repository: "WearBase", IID: 12, TargetBranch: "dev", HeadSHA: "checked-head",
+			State: "passed", MergeAfterApproval: true, Evidence: &domain.MRCIEvidence{Summary: "full CI report"},
+		}},
+	}
+	run := domain.Run{ID: "merge-approval-summary", Status: "waiting", Nodes: map[string]*domain.NodeRun{
+		"approve": {NodeID: "approve", Status: "waiting_approval", MRCI: merge},
+		"done":    {NodeID: "done", Status: "succeeded", MRCI: merge},
+	}}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := s.RunSummaries()
+	if err != nil || len(summaries) != 1 {
+		t.Fatalf("summaries: %d %v", len(summaries), err)
+	}
+	node := summaries[0].Nodes["approve"]
+	if node == nil || node.MRCI == nil || node.MRCI.ManualGate != domain.MRCIMergeApprovalGate || node.MRCI.Revision != 7 || len(node.MRCI.Repositories) != 1 {
+		t.Fatalf("missing the exact merge approval from the summary: %+v", node)
+	}
+	row := node.MRCI.Repositories[0]
+	if !row.MergeAfterApproval || row.State != "passed" || row.IID != 12 || row.TargetBranch != "dev" || row.HeadSHA != "checked-head" || row.Evidence != nil {
+		t.Fatalf("unexpected repositories in approval summary: %+v", row)
+	}
+	if summaries[0].Nodes["done"].MRCI != nil {
+		t.Fatal("the run list should only carry pending merge approvals")
+	}
+}

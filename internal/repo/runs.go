@@ -769,6 +769,8 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		'toolCalls', JSON_EXTRACT(payload, '$.toolCalls'),
 		'startedAt', JSON_EXTRACT(payload, '$.startedAt'),
 		'finishedAt', JSON_EXTRACT(payload, '$.finishedAt'),
+		'mrCI', JSON_EXTRACT(payload, CASE WHEN status = 'waiting_approval'
+			AND JSON_EXTRACT(payload, '$.mrCI.manualGate') = JSON_EXTRACT('"%s"', '$') THEN '$.mrCI' END),
 		'error', SUBSTR(%s, 1, 160)) AS payload`
 	errorExpr := "json_extract(payload, '$.error')"
 	if r.isMySQL() {
@@ -777,7 +779,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 	for start := 0; start < len(ids); start += 500 {
 		batch := ids[start:min(start+500, len(ids))]
 		var rows []runNodeRow
-		if err := r.DB.Select("run_id, node_id, status, attempt, "+fmt.Sprintf(projection, errorExpr)).Where("run_id IN ?", batch).Find(&rows).Error; err != nil {
+		if err := r.DB.Select("run_id, node_id, status, attempt, "+fmt.Sprintf(projection, domain.MRCIMergeApprovalGate, errorExpr)).Where("run_id IN ?", batch).Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
@@ -835,6 +837,17 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 		ChildRunID: node.ChildRunID,
 		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
+	}
+	if ci := node.MRCI; status == "waiting_approval" && ci != nil && ci.ManualGate == domain.MRCIMergeApprovalGate {
+		summary.MRCI = &domain.NodeMRCI{ManualGate: ci.ManualGate, Revision: ci.Revision}
+		for _, row := range ci.Repositories {
+			if row.MergeAfterApproval && row.State == "passed" && row.MergedSHA == "" {
+				summary.MRCI.Repositories = append(summary.MRCI.Repositories, domain.RepositoryMRCI{
+					RepositoryID: row.RepositoryID, Repository: row.Repository, IID: row.IID, URL: row.URL,
+					TargetBranch: row.TargetBranch, HeadSHA: row.HeadSHA, State: row.State, MergeAfterApproval: true,
+				})
+			}
+		}
 	}
 	if len(node.Error) > 160 {
 		summary.Error = node.Error[:160]
