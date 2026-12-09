@@ -193,7 +193,7 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   const question=exhausted?lfT('是否重试当前节点？','Retry this step?'):requested;
   const summary=String(gate?.summary||'').trim();
   const items=(gate?.findings||[]).map(f=>String(f.title||'').trim()).filter(Boolean);
-  const why=isMRMergeApproval(nr)||(!question&&!summary&&!items.length&&node?.type==='approval')?approvalWaitReason(run,node?.id):'';
+  const why=isMRMergeApproval(nr)||(!question&&!summary&&!items.length&&node?.type==='approval')?approvalWaitReason(run,nodeId):'';
   return `<div class="approval-question">
     ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
     ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}

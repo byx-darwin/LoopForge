@@ -20,7 +20,7 @@ function context(currentUser) {
   vm.createContext(ctx);
   for (const name of ['userById', 'userDisplay', 'approverRoleOptions', 'approverUserIds', 'approverRoles', 'approversDesignated',
     'approversText', 'approversAllow', 'waitingNodeId', 'runWriteProjectId', 'runDecisionBlock', 'canDecideRun', 'nodeApprovers',
-    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'runNeedsHumanDecision', 'approvalItems', 'approvalQuestionHTML',
+    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'runNeedsHumanDecision', 'approvalItems', 'isMRMergeApproval', 'approvalWaitReason', 'approvalQuestionHTML',
     'flowApproverCandidates']) vm.runInContext(source(name), ctx);
   return ctx;
 }
@@ -38,6 +38,14 @@ assert.match(pm.nodeApproversHTML(assigned, 'gate'), /pm\(产品\)/);
 assert.equal(pm.nodeApproversHTML(run('open'), 'gate'), '', 'open gates show no assignee line');
 assert.match(pm.approvalQuestionHTML(assigned.nodes.gate, assigned, undefined, 'gate'), /指定确认人[\s\S]*pm\(产品\)/,
   'list summaries carry no snapshot nodes, so cards name approvers by node id');
+
+const mergeRun = run('merge', [2]);
+mergeRun.nodes.gate.mrCI = {
+  manualGate: 'merge-default-branch',
+  repositories: [{repository: 'wearbase', iid: 12, headSha: 'abcd1234', targetBranch: 'dev', state: 'passed', mergeAfterApproval: true}],
+};
+assert.match(pm.approvalQuestionHTML(mergeRun.nodes.gate, mergeRun, undefined, 'gate'),
+  /wearbase PR #12 → dev \(abcd1234\)/, 'a compact run card gives the target and checked commit before merge approval');
 
 const owner = context({id: 1});
 assert.equal(owner.canDecideRun(assigned), true, 'run controls stay with project writers');
